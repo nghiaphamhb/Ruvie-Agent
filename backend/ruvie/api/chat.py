@@ -1,4 +1,7 @@
 from collections.abc import Iterable
+from threading import Event
+
+import anyio
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
@@ -13,13 +16,50 @@ from ruvie.services.chat import ChatService
 router = APIRouter(tags=["chat"], route_class=HistoryRoute)
 
 
-def _sse_response(events: Iterable[ChatStreamEvent]) -> StreamingResponse:
-    """Encode service events as SSE; disable proxy buffering."""
-    return StreamingResponse(
-        (event.to_sse() for event in events),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
-    )
+def _sse_response(events: Iterable[ChatStreamEvent], disconnected: Event | None = None) -> StreamingResponse:
+    """Encode SSE and signal cancellation while a synchronous provider step is blocked."""
+    disconnected = disconnected if disconnected is not None else Event()
+    iterator, done = iter(events), object()
+
+    async def encode():
+        try:
+            while True:
+                event = await anyio.to_thread.run_sync(lambda: next(iterator, done), abandon_on_cancel=True)
+                if event is done:
+                    return
+                yield event.to_sse()
+        finally:
+            disconnected.set()
+            close = getattr(iterator, 'close', None)
+            if close is not None:
+                try:
+                    close()
+                except ValueError:
+                    # A running iterator observes the trusted signal at its next heartbeat.
+                    pass
+
+    class DisconnectAwareResponse(StreamingResponse):
+        async def __call__(self, scope, receive, send):
+            # ASGI 2.4's default path notices disconnect only on send. Preparation
+            # may be waiting on a provider, so keep a receive-side listener alive.
+            async with anyio.create_task_group() as tasks:
+                async def stream():
+                    try:
+                        await self.stream_response(send)
+                    finally:
+                        disconnected.set()
+                        tasks.cancel_scope.cancel()
+                tasks.start_soon(stream)
+                try:
+                    await self.listen_for_disconnect(receive)
+                finally:
+                    disconnected.set()
+                    tasks.cancel_scope.cancel()
+            if self.background is not None:
+                await self.background()
+
+    return DisconnectAwareResponse(encode(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @router.post("/chat")
@@ -37,5 +77,7 @@ def chat(
     )
     with request.app.state.session_factory() as db:
         verify_csrf(request, user_id, db)
+    disconnected = Event()
     return _sse_response(service.start(user_id, body.message, str(body.request_id),
-                                     body.model_id, str(body.conversation_id) if body.conversation_id else None))
+        body.model_id, str(body.conversation_id) if body.conversation_id else None,
+        disconnected=disconnected.is_set), disconnected)

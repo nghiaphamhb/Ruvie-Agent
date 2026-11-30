@@ -1,0 +1,10 @@
+| Feat đề xuất | Giải quyết vấn đề | Phạm vi chính | Phụ thuộc |
+|---|---|---|---|
+| **F021 — Đánh giá chất lượng context** | Chưa biết hệ thống nhớ đúng đến đâu, chi phí bao nhiêu | Bộ hội thoại kiểm thử; đo khả năng nhớ quyết định, bước đã thử, phiên bản; thống kê latency, số call, lượng context và fallback; không log nội dung nhạy cảm mặc định | F020 |
+| **F022 — Tìm lại lịch sử theo ngữ nghĩa trong cùng chat** | Summary bỏ mất chi tiết cũ, cửa sổ gần nhất không chứa thông tin cần dùng | Embedding các đơn vị hội thoại hợp lệ bằng pgvector; tìm kết hợp từ khóa và vector; thêm kết quả vào Context Builder trong ngân sách | F020, dùng F021 để đánh giá |
+| **F023 — Quản lý hội thoại phân nhánh** | Retry giữa chat làm các câu trả lời phía sau thuộc một mạch suy luận cũ | Tạo nhánh từ một lượt; retry/chỉnh câu hỏi tạo nhánh rõ ràng; context chỉ đọc tổ tiên của nhánh; checkpoint và memory theo đúng nhánh | F020; tích hợp F022 nếu đã có |
+| **F024 — Memory cá nhân xuyên chat có kiểm soát** | Người dùng phải nhắc lại sở thích và thông tin làm việc ở mỗi chat | Lưu memory có cấu trúc; phân biệt sở thích, dữ kiện người dùng xác nhận và suy luận; nguồn gốc, thời điểm, trạng thái hiệu lực; tìm memory theo user | F021, F022 |
+| **F025 — Xem và quản lý memory** | Người dùng không biết hệ thống nhớ gì hoặc không thể sửa thông tin sai | Xem, sửa, xóa, tắt memory; thao tác “nhớ điều này” và “quên điều này”; giải thích ngắn nguồn gốc memory; xóa phải vô hiệu cả chỉ mục dẫn xuất | Phát hành cùng F024 |
+| **F026 — Context theo project** | Nhiều chat cùng dự án cần chia sẻ quyết định và thuật ngữ | Project chứa chat, memory và quyết định chung; phân biệt memory cá nhân với project; kiểm tra membership và quyền tài liệu trước mọi lần dùng | F024–F025 |
+
+Các tính năng trên không nhất thiêt phải thực hiện, chỉ để tham khảo. 

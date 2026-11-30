@@ -427,5 +427,13 @@
   "history.older": "Older messages",
   "chat.errors.history_unavailable": "Could not confirm saved history. Refresh to read the server state.",
   "workspace.resizeSidebar": "Resize sidebar",
-  "history.pinSoon": "Pin conversation — coming soon"
+  "history.pinSoon": "Pin conversation — coming soon",
+  "chat.context.preparing": "Preparing context…",
+  "chat.context.truncated": "Some conversation history was omitted.",
+  "chat.context.history_filtered": "Some conversation history is no longer available.",
+  "chat.context.summary_failed": "The conversation summary could not be updated.",
+  "chat.context.query_fallback": "Searching documents with the original question.",
+  "chat.errors.context_limit_exceeded": "The question exceeds the context limit. Please shorten it.",
+  "chat.errors.context_preparation_timeout": "Context preparation timed out. Please retry.",
+  "chat.errors.context_changed": "The conversation context changed. Please retry."
 }

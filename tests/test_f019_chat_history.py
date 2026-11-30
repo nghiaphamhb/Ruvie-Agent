@@ -252,7 +252,7 @@ class GenerationLifecycleTests(_HistoryFixture):
         self.assertEqual(service.stop('owner', accepted['conversation_id'], accepted['turn_id'], accepted['attempt_id'])['status'], 'completed')
 
 class DurableStreamTests(_HistoryFixture):
-    def test_accepted_and_completed_are_durable_and_prompt_stays_single_turn(self):
+    def test_accepted_and_completed_are_durable_without_eligible_history(self):
         from types import SimpleNamespace
         from unittest.mock import patch
         from sqlalchemy.orm import sessionmaker
@@ -260,7 +260,7 @@ class DurableStreamTests(_HistoryFixture):
         captured = []
         class Adapter:
             provider = SimpleNamespace(model='model')
-            def stream(self, messages):
+            def stream(self, messages, **limits):
                 captured.extend(messages)
                 yield 'Answer'
         service = ChatService(None, None, sessionmaker(self.engine))
@@ -443,7 +443,7 @@ class DurableFailureTests(_HistoryFixture):
         from ruvie.services.chat import ChatService
         class Adapter:
             provider=SimpleNamespace(model='model')
-            def stream(self, messages):
+            def stream(self, messages, **limits):
                 yield 'partial'
         service=ChatService(None,None,sessionmaker(self.engine))
         model=patch.object(service,'resolve_model',return_value=Adapter())
@@ -482,7 +482,7 @@ class DurableFailureTests(_HistoryFixture):
         service=self.configured()
         events=service.start('owner','Current','disconnect','model','chat')
         accepted=next(events)
-        delta=next(events)
+        delta=next(event for event in events if event.event != 'context')
         self.assertEqual(delta.event,'delta')
         events.close()
         self.db.expire_all()
@@ -506,7 +506,8 @@ class DurableFailureTests(_HistoryFixture):
         with patch.object(service,'stream',late_stream):
             events=service.start('owner','Question','lease','model','chat')
             ids.update(next(events).data)
-            self.assertEqual(list(events),[])
+            remaining=list(events)
+            self.assertTrue(all(event.event == 'context' for event in remaining))
         self.db.expire_all()
         attempt=self.db.get(ChatGenerationAttempt,ids['attempt_id'])
         self.assertEqual((attempt.state,attempt.answer),('interrupted',''))

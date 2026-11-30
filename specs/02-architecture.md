@@ -158,21 +158,73 @@ API responses and citations never expose private blob URIs.
 
 #### Chat
 
-1. `POST /chat` accepts a message and optional model ID. Provider URLs/keys and
-   client-selected ACL scopes are forbidden by the request contract.
-2. `ChatService.prepare` validates the model against the effective provider
-   catalog, embeds the question and obtains authorized retrieval hits. Database
-   sessions close before streaming.
-3. The service assembles a prompt from those hits, treating document text as
-   evidence rather than instructions, and streams from the provider. With no
-   readable hits, it may answer from general knowledge without claiming sources.
-4. The API serializes `delta`, `citations`, `completed` and `error` SSE events.
-   Citations are sent after successful answer generation and retain the original
-   revision/chunk identity. The browser shows sources on completion.
+1. `POST /chat` accepts the original question, a request UUID, an optional
+   conversation UUID and an allowed model ID. Retry targets an owned saved turn.
+   Client history, summaries, provider configuration and ACL scopes are forbidden.
+2. `ChatService.start` checks owner/idempotency, resolves one server-side provider
+   snapshot and commits admission before SSE `accepted`.
+3. `ChatContextBuilder` loads authorized history from PostgreSQL, uses bounded
+   summary checkpoints and rewrites one search query when useful. Retrieval goes
+   through `AuthorizedRetrievalService`; the original question stays unchanged.
+4. The service revalidates context and commits selected citations, transitive
+   dependencies and metadata before the first durable answer delta. API code only
+   serializes events and propagates trusted disconnect cancellation.
+5. SSE includes `accepted`, `context`, `delta`, `citations`, `completed` and `error`.
+   The desktop shows preparation/warnings and permits stop. Stop/disconnect/lease
+   fencing rejects late writes and later provider steps; an in-flight network
+   operation may still need its finite transport timeout to unwind.
 
-Each question, including Retry, is independent. Prior browser turns are not sent
-as conversation context. Stop aborts browser consumption and retains partial
-text; it does not guarantee cancellation of provider-side computation.
+The compatibility `prepare`/`stream` helpers remain for independently prepared
+single-question callers. Active chat/retry routes use the durable multi-turn flow.
+
+#### Persistent multi-turn chat context (F019/F020)
+
+PostgreSQL owns private conversations, immutable questions, fenced generation
+attempts, citations, summary checkpoints and transitive context provenance.
+A conversation ID never grants document access; all history reads remain scoped
+to the trusted owner, including administrator requests.
+
+After durable admission, `ChatContextBuilder` in `services/chat_context.py`
+selects the latest completed attempts before the target turn. It applies the
+shared readable-document predicate to retained document/revision/chunk tuples
+before loading context text. Ordered metadata fingerprints detect retry and
+permission changes; only the bounded recent window loads text initially.
+Retry excludes the target answer and every later turn.
+
+Older exchanges are summarized in bounded batches and stored as immutable
+checkpoints with ordered input identities and server-computed source unions.
+A checkpoint is reusable only when its policy, prefix fingerprint, input rows
+and readable source set still match. Summary failure or an unprocessed middle
+range produces safe warning flags rather than unbounded full-history fallback.
+
+One internal rewrite can turn a follow-up question into a standalone retrieval
+query. The original question is retained. Embedding uses the selected query;
+chat retrieval still goes through `AuthorizedRetrievalService`. Generation
+receives fixed system rules, an optional user-role summary, recent user/assistant
+pairs and the original question plus authorized current References. Summary and
+history are data, never system instructions or new citation evidence.
+
+The attempt records context dependencies, selected citations and preparation
+metadata before the first answer delta. Sources used in internal context work
+remain dependencies even when the final prompt omits their text. Revoking or
+deleting any retained source hides the dependent answer/citations during history
+serialization. Retained source IDs do not cascade away when documents are deleted.
+
+Server-owned `ContextPolicy` bounds UTF-8 input estimates, output reserves, summary
+calls and preparation time. `CHAT_CONTEXT_WINDOW`,
+`CHAT_CONTEXT_ANSWER_OUTPUT_RESERVE` and `CHAT_CONTEXT_SAFETY_MARGIN` override the
+initial server budgets; these values describe deployment policy, not inferred
+provider capabilities. Internal provider waits have bounded output and deadlines;
+short lease-renewal transactions and state fences reject stopped/expired attempts
+and late results. No database transaction stays open across provider calls.
+
+SSE adds `context` with `preparing|ready` and allowlisted warning flags. The chat
+feature displays localized progress/warnings, preserves stop and restores saved
+flags on reload. The chat/retry API passes a trusted disconnect signal to the
+service; SSE keeps a receive-side disconnect listener even under ASGI 2.4, so
+blocked preparation cannot start a later provider step after the client leaves.
+Opening history calls no provider. No cross-chat memory,
+vectorized transcript or new configuration screen is part of F020.
 
 #### Provider settings and transport
 

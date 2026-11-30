@@ -5,7 +5,7 @@ import {
   type HistoryPage,
 } from './conversation-api.ts';
 import { message } from '../../i18n/messages.ts';
-import { ChatApiError, streamChat } from './chat-api.ts';
+import { ChatApiError, streamChat, safeContextFlags } from './chat-api.ts';
 import type { ChatTurn } from './chat-turn.ts';
 import type { ModelsResult } from '../llm/llm-api.ts';
 
@@ -116,6 +116,9 @@ export function createChatState(options: {
             citations: turn.content_unavailable ? [] : turn.citations,
             modelId: turn.model_id,
             contentUnavailable: turn.content_unavailable,
+            contextFlags: safeContextFlags(
+              (turn as typeof turn & { context_flags?: unknown }).context_flags,
+            ),
             status: turn.status === 'generating' ? 'loading' : (turn.status ?? 'interrupted'),
             error:
               turn.status === 'error'
@@ -125,12 +128,18 @@ export function createChatState(options: {
                       'provider_unavailable',
                       'generation_failed',
                       'history_unavailable',
+                      'context_limit_exceeded',
+                      'context_preparation_timeout',
+                      'context_changed',
                     ].includes(turn.error_code ?? '')
                       ? (turn.error_code as
                           | 'embedding_unavailable'
                           | 'provider_unavailable'
                           | 'generation_failed'
-                          | 'history_unavailable')
+                          | 'history_unavailable'
+                          | 'context_limit_exceeded'
+                          | 'context_preparation_timeout'
+                          | 'context_changed')
                       : 'generation_failed',
                   ).uiMessage
                 : null,
@@ -202,6 +211,8 @@ export function createChatState(options: {
     turn.citations = [];
     turn.error = null;
     turn.status = 'loading';
+    turn.contextPhase = undefined;
+    turn.contextFlags = [];
     turn.modelId = modelId;
     const owns = () => !disposed && current === sequence;
     let invalidModel = false;
@@ -214,6 +225,7 @@ export function createChatState(options: {
             conversationId = event.conversation_id;
             turn.serverId = event.turn_id;
             turn.attemptId = event.attempt_id;
+            turn.contentUnavailable = false;
             options.onaccepted?.(conversationId);
             void loadList();
             if (stopRequested) {
@@ -226,6 +238,9 @@ export function createChatState(options: {
                 stopPromise = null;
               });
             }
+          } else if (event.type === 'context') {
+            turn.contextPhase = event.phase;
+            turn.contextFlags = event.flags;
           } else if (event.type === 'delta') {
             turn.answer += event.text;
             turn.status = 'streaming';

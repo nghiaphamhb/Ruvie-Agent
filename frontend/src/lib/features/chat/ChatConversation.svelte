@@ -113,11 +113,18 @@
                   aria-live="polite"
                 >
                   <span class="status-dot" aria-hidden="true"></span>{$i18n.t(
-                    turn.status === 'loading' ? 'chat.loading' : 'chat.streaming',
+                    turn.status === 'loading'
+                      ? turn.contextPhase === 'preparing'
+                        ? 'chat.context.preparing'
+                        : 'chat.loading'
+                      : 'chat.streaming',
                   )}
                 </p>
               {:else if turn.status === 'stopped'}<p class="response-stopped" role="status">
                   {$i18n.t('chat.stopped')}
+                </p>{/if}
+              {#if turn.contextFlags?.length}<p class="response-status" role="status">
+                  {turn.contextFlags.map((flag) => $i18n.t(`chat.context.${flag}`)).join(' ')}
                 </p>{/if}
               {#if turn.error}<p class="response-error" role="alert">
                   {$i18n.message(turn.error)}

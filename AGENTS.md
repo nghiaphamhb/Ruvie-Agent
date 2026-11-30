@@ -101,6 +101,8 @@ secrets under `references/`.
 
 ## Development workflow
 
+- If the sandbox launcher fails with `CryptUnprotectData`, run read-only
+  inspection commands in PowerShell outside the sandbox.
 - Read `README.md` before running the app, migrations, frontend, or tests.
   Read [current and target architecture](specs/02-architecture.md) when working on module
   boundaries, data flows, authorization, persistence or feature state ownership.

@@ -1,4 +1,6 @@
 """Private history use cases. Every resource lookup is scoped to the trusted owner."""
+from __future__ import annotations
+
 import base64
 import json
 from datetime import datetime, timezone
@@ -6,7 +8,7 @@ from dataclasses import fields
 from sqlalchemy import select, update, func, or_, and_
 from sqlalchemy.orm import Session
 from ruvie.models import Document, DocumentChunk, DocumentRevision
-from ruvie.models.chat import ChatConversation, ChatTurn, ChatGenerationAttempt, ChatAttemptSource
+from ruvie.models.chat import ChatConversation, ChatTurn, ChatGenerationAttempt, ChatAttemptSource, ChatAttemptContextSource
 from ruvie.services.access import DocumentAccessService
 from ruvie.services.documents.citation import Citation
 
@@ -108,28 +110,36 @@ class ConversationService:
                 ChatTurn.id.in_(turn_ids), ChatGenerationAttempt.ordinal == latest))}
         sources = list(self.db.scalars(select(ChatAttemptSource).where(
             ChatAttemptSource.attempt_id.in_([attempt.id for attempt in attempts.values()])).order_by(ChatAttemptSource.ordinal)))
+        context_sources = list(self.db.scalars(select(ChatAttemptContextSource).where(
+            ChatAttemptContextSource.attempt_id.in_([attempt.id for attempt in attempts.values()]))))
         readable = DocumentAccessService.readable_documents_statement(self.db, owner).with_only_columns(Document.id)
         # A retained ID is not proof that a source exists or is still readable.
         verified = set(self.db.execute(select(DocumentChunk.document_id,
                     DocumentChunk.document_revision_id, DocumentChunk.id).join(
                     DocumentRevision, DocumentRevision.id == DocumentChunk.document_revision_id).where(
-                    DocumentChunk.id.in_([source.chunk_id for source in sources]),
+                    DocumentChunk.id.in_([source.chunk_id for source in sources + context_sources]),
                     DocumentChunk.document_id.in_(readable),
-                    DocumentRevision.document_id == DocumentChunk.document_id)).all()) if sources else set()
+                    DocumentRevision.document_id == DocumentChunk.document_id)).all()) if sources or context_sources else set()
         by_attempt = {}
         for source in sources:
             by_attempt.setdefault(source.attempt_id, []).append(source)
+        context_by_attempt = {}
+        for source in context_sources:
+            context_by_attempt.setdefault(source.attempt_id, []).append(source)
         turns = []
         citation_keys = {field.name for field in fields(Citation)}
         for turn in page:
             attempt = attempts.get(turn.id)
             linked = by_attempt.get(attempt.id, []) if attempt else []
-            unavailable = any((source.document_id, source.revision_id, source.chunk_id) not in verified for source in linked)
+            unavailable = any((source.document_id, source.revision_id, source.chunk_id) not in verified
+                for source in linked + (context_by_attempt.get(attempt.id, []) if attempt else []))
             turns.append(dict(id=turn.id, ordinal=turn.ordinal, question=turn.question,
                 created_at=turn.created_at.isoformat(), attempt_id=attempt.id if attempt else None,
                 model_id=attempt.model_id if attempt else None, status=attempt.state if attempt else None,
                 answer=attempt.answer if attempt and not unavailable else '',
                 citations=[{key: value for key, value in source.citation.items() if key in citation_keys} for source in linked] if not unavailable else [],
+                context_flags=[flag for flag in (attempt.context_metadata or {}).get('flags', [])
+                    if flag in {'truncated', 'history_filtered', 'summary_failed', 'query_fallback'}] if attempt else [],
                 content_unavailable=unavailable, error_code=attempt.error_code if attempt else None,
                 started_at=attempt.started_at.isoformat() if attempt else None,
                 finished_at=attempt.finished_at.isoformat() if attempt and attempt.finished_at else None))
@@ -137,6 +147,147 @@ class ConversationService:
                       next_cursor=encode_cursor([chat.id, page[0].ordinal]) if len(rows) > limit else None)
         self.db.commit()
         return result
+
+    def verified_context_sources(self, owner: str, sources: set[tuple[str, str, str]]) -> set:
+        """Apply the shared readable predicate before using retained source identities."""
+        if not sources:
+            return set()
+        readable = DocumentAccessService.readable_documents_statement(self.db, owner).with_only_columns(Document.id)
+        return set(self.db.execute(select(DocumentChunk.document_id,
+            DocumentChunk.document_revision_id, DocumentChunk.id).join(DocumentRevision,
+            DocumentRevision.id == DocumentChunk.document_revision_id).where(
+            DocumentChunk.id.in_([source[2] for source in sources]),
+            DocumentChunk.document_id.in_(readable),
+            DocumentRevision.document_id == DocumentChunk.document_id)).all()) & sources
+
+    def context_snapshot(self, owner: str, conversation_id: str, cutoff: int,
+                         policy_version: int, *, recent_limit: int = 6):
+        """Read ordered identities in batches, authorize sources, then load recent text only."""
+        import hashlib
+        from ruvie.services.chat_context import HistoryPair, HistorySnapshot
+        self.owned(owner, conversation_id)
+        entries, filtered, after = [], False, 0
+        while True:
+            latest = select(func.max(ChatGenerationAttempt.ordinal)).where(
+                ChatGenerationAttempt.turn_id == ChatTurn.id).correlate(ChatTurn).scalar_subquery()
+            rows = list(self.db.execute(select(ChatTurn.id, ChatTurn.ordinal,
+                ChatGenerationAttempt.id.label('attempt_id'), ChatGenerationAttempt.state,
+                ChatGenerationAttempt.context_metadata,
+                (func.length(ChatGenerationAttempt.answer) > 0).label('has_answer')).outerjoin(ChatGenerationAttempt,
+                and_(ChatGenerationAttempt.turn_id == ChatTurn.id, ChatGenerationAttempt.ordinal == latest)).where(
+                ChatTurn.conversation_id == conversation_id, ChatTurn.ordinal > after,
+                ChatTurn.ordinal < cutoff).order_by(ChatTurn.ordinal).limit(100)))
+            if not rows:
+                break
+            ids = [row.attempt_id for row in rows if row.attempt_id]
+            by_attempt = {}
+            for model in (ChatAttemptSource, ChatAttemptContextSource):
+                for source in self.db.scalars(select(model).where(model.attempt_id.in_(ids))):
+                    by_attempt.setdefault(source.attempt_id, set()).add(
+                        (source.document_id, source.revision_id, source.chunk_id))
+            all_sources = set().union(*by_attempt.values()) if by_attempt else set()
+            verified = self.verified_context_sources(owner, all_sources)
+            for row in rows:
+                sources = by_attempt.get(row.attempt_id, set())
+                denied = not sources.issubset(verified)
+                incomplete = row.context_metadata is not None and row.context_metadata.get('prepared') is not True
+                skipped = row.state != 'completed' or not row.has_answer or denied or incomplete
+                filtered = filtered or denied
+                entries.append(dict(ordinal=row.ordinal, turn_id=row.id, attempt_id=row.attempt_id,
+                    state=row.state, skipped=skipped, sources=sorted(sources)))
+            after = rows[-1].ordinal
+        # A transcript can be large: only recent eligible exchanges load text here.
+        recent = [entry for entry in entries if not entry['skipped']][-recent_limit:] if recent_limit else []
+        pairs = []
+        for entry in recent:
+            text = self.db.execute(select(ChatTurn.question, ChatGenerationAttempt.answer).join(
+                ChatGenerationAttempt, ChatGenerationAttempt.turn_id == ChatTurn.id).where(
+                ChatTurn.id == entry['turn_id'], ChatGenerationAttempt.id == entry['attempt_id'])).one()
+            if text.answer:
+                pairs.append(HistoryPair(entry['ordinal'], entry['turn_id'], entry['attempt_id'],
+                    text.question, text.answer, frozenset(map(tuple, entry['sources']))))
+            else:
+                entry['skipped'] = True
+        fingerprint = hashlib.sha256(json.dumps([policy_version, cutoff, entries],
+            sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        return HistorySnapshot(entries, pairs, fingerprint, filtered)
+
+    def context_pair(self, owner: str, conversation_id: str, entry: dict):
+        """Load one immutable exchange only after rechecking its retained dependencies."""
+        from ruvie.services.chat_context import HistoryPair, ContextError
+        self.owned(owner, conversation_id)
+        sources = set(map(tuple, entry['sources']))
+        if self.verified_context_sources(owner, sources) != sources:
+            raise ContextError('snapshot_changed')
+        row = self.db.execute(select(ChatTurn.question, ChatGenerationAttempt.answer).join(
+            ChatGenerationAttempt, ChatGenerationAttempt.turn_id == ChatTurn.id).where(
+            ChatTurn.conversation_id == conversation_id, ChatTurn.id == entry['turn_id'],
+            ChatGenerationAttempt.id == entry['attempt_id'], ChatGenerationAttempt.state == 'completed')).one_or_none()
+        if row is None or not row.answer:
+            raise ContextError('snapshot_changed')
+        return HistoryPair(entry['ordinal'], entry['turn_id'], entry['attempt_id'],
+            row.question, row.answer, frozenset(sources))
+
+    def context_checkpoint(self, owner: str, conversation_id: str, prefix: list[dict], policy_version: int):
+        """Return the latest fully verified checkpoint; never expose its summary publicly."""
+        from sqlalchemy.orm import defer
+        from ruvie.models.chat import ChatContextCheckpoint, ChatContextCheckpointInput, ChatContextCheckpointSource
+        from ruvie.services.chat_context import prefix_fingerprint
+        self.owned(owner, conversation_id)
+        if not prefix:
+            return None
+        statement = select(ChatContextCheckpoint).options(defer(ChatContextCheckpoint.summary)).where(
+            ChatContextCheckpoint.owner_user_id == owner, ChatContextCheckpoint.conversation_id == conversation_id,
+            ChatContextCheckpoint.policy_version == policy_version,
+            ChatContextCheckpoint.through_ordinal <= prefix[-1]['ordinal']).order_by(
+            ChatContextCheckpoint.through_ordinal.desc(), ChatContextCheckpoint.created_at.desc())
+        for checkpoint in self.db.scalars(statement).yield_per(50):
+            covered = [e for e in prefix if e['ordinal'] <= checkpoint.through_ordinal]
+            if checkpoint.input_fingerprint != prefix_fingerprint(covered, policy_version):
+                continue
+            inputs = list(self.db.scalars(select(ChatContextCheckpointInput).where(
+                ChatContextCheckpointInput.checkpoint_id == checkpoint.id).order_by(ChatContextCheckpointInput.ordinal)))
+            if [(i.ordinal, i.turn_id, i.attempt_id, i.skipped) for i in inputs] != [
+                    (e['ordinal'], e['turn_id'], e['attempt_id'], e['skipped']) for e in covered]:
+                continue
+            sources = {(s.document_id, s.revision_id, s.chunk_id) for s in self.db.scalars(
+                select(ChatContextCheckpointSource).where(ChatContextCheckpointSource.checkpoint_id == checkpoint.id))}
+            expected = {tuple(source) for e in covered if not e['skipped'] for source in e['sources']}
+            if sources != expected or self.verified_context_sources(owner, sources) != sources:
+                continue
+            return dict(id=checkpoint.id, through_ordinal=checkpoint.through_ordinal,
+                summary=checkpoint.summary, sources=sources)
+        return None
+
+    def save_context_checkpoint(self, owner: str, accepted: dict, prefix: list[dict],
+                                summary: str, sources: set, policy_version: int, model_id: str, previous_id=None):
+        """Revalidate and atomically persist an immutable checkpoint under the live-attempt fence."""
+        from uuid import uuid4
+        from ruvie.models.chat import ChatContextCheckpoint, ChatContextCheckpointInput, ChatContextCheckpointSource
+        from ruvie.services.chat_context import prefix_fingerprint, ContextError
+        self.owned(owner, accepted['conversation_id'], lock=True)
+        self.recover(owner, accepted['conversation_id'])
+        attempt = self.db.get(ChatGenerationAttempt, accepted['attempt_id'])
+        if attempt is None or attempt.owner_user_id != owner or attempt.state != 'generating':
+            self.db.commit()
+            raise ContextError('context_stopped')
+        current = self.context_snapshot(owner, accepted['conversation_id'], prefix[-1]['ordinal'] + 1,
+            policy_version, recent_limit=0)
+        fingerprint = prefix_fingerprint(prefix, policy_version)
+        if fingerprint != prefix_fingerprint(current.entries, policy_version) or self.verified_context_sources(owner, sources) != sources:
+            raise ContextError('snapshot_changed')
+        checkpoint_id = str(uuid4())
+        self.db.add(ChatContextCheckpoint(id=checkpoint_id, conversation_id=accepted['conversation_id'],
+            owner_user_id=owner, through_ordinal=prefix[-1]['ordinal'], summary=summary,
+            input_fingerprint=fingerprint, policy_version=policy_version, model_id=model_id,
+            previous_checkpoint_id=previous_id))
+        self.db.flush()
+        self.db.add_all([ChatContextCheckpointInput(checkpoint_id=checkpoint_id, ordinal=e['ordinal'],
+            turn_id=e['turn_id'], attempt_id=e['attempt_id'], skipped=e['skipped']) for e in prefix])
+        self.db.add_all([ChatContextCheckpointSource(checkpoint_id=checkpoint_id,
+            document_id=d, revision_id=r, chunk_id=c) for d, r, c in sorted(sources)])
+        self.db.commit()
+        return checkpoint_id
 
     def rename(self, owner: str, conversation_id: str, title: str, expected_version: int) -> dict:
         """Compare the version while holding the conversation lock, then commit the name."""
@@ -224,7 +375,8 @@ class ConversationService:
         self.db.commit()
         return result
 
-    def persist(self, owner: str, attempt_id: str, *, text='', state=None, error_code=None, citations=None) -> bool:
+    def persist(self, owner: str, attempt_id: str, *, text='', state=None, error_code=None, citations=None,
+                context_metadata=None, context_sources=None) -> bool:
         """Commit a batch only while this exact attempt is live; terminal writes are fenced."""
         from datetime import timedelta
         attempt = self.db.scalar(select(ChatGenerationAttempt).where(
@@ -237,6 +389,17 @@ class ConversationService:
         if attempt.state != 'generating':
             self.db.commit()
             return False
+        if (context_metadata is None) != (context_sources is None):
+            raise ValueError('context metadata and sources must be committed together')
+        if context_metadata is not None:
+            if attempt.context_metadata is not None:
+                raise ConversationError(409, 'context_already_recorded')
+            if context_metadata.get('prepared') is not True:
+                raise ValueError('incomplete context metadata')
+            for document_id, revision_id, chunk_id in sorted(set(context_sources)):
+                self.db.add(ChatAttemptContextSource(attempt_id=attempt.id,
+                    document_id=document_id, revision_id=revision_id, chunk_id=chunk_id))
+            attempt.context_metadata = context_metadata
         if citations is not None:
             if self.db.scalar(select(ChatAttemptSource.attempt_id).where(ChatAttemptSource.attempt_id == attempt.id).limit(1)):
                 raise ConversationError(409, 'sources_already_recorded')

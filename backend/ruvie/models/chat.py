@@ -1,6 +1,6 @@
 """Durable private chat history. Source identifiers are retained after source deletion."""
 from datetime import datetime
-from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint,
+from sqlalchemy import (Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint,
                         Index, Integer, JSON, String, Text, UniqueConstraint, func, text)
 from sqlalchemy.orm import Mapped, mapped_column
 from .base import Base
@@ -65,6 +65,7 @@ class ChatGenerationAttempt(Base):
     model_id: Mapped[str] = mapped_column(String(500), nullable=False)
     answer: Mapped[str] = mapped_column(Text, nullable=False, default='', server_default='')
     state: Mapped[str] = mapped_column(String(20), nullable=False, default='generating', server_default='generating')
+    context_metadata: Mapped[dict | None] = mapped_column(JSON)
     error_code: Mapped[str | None] = mapped_column(String(100))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -81,3 +82,54 @@ class ChatAttemptSource(Base):
     revision_id: Mapped[str] = mapped_column(String(36), nullable=False)
     chunk_id: Mapped[str] = mapped_column(String(36), nullable=False)
     citation: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class ChatAttemptContextSource(Base):
+    """Transitive dependencies retained even when the original source is deleted."""
+    __tablename__ = 'chat_attempt_context_sources'
+    attempt_id: Mapped[str] = mapped_column(ForeignKey('chat_generation_attempts.id', ondelete='CASCADE'), primary_key=True)
+    document_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    revision_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    chunk_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+
+
+class ChatContextCheckpoint(Base):
+    """An immutable summary of a verified prefix, scoped to its conversation owner."""
+    __tablename__ = 'chat_context_checkpoints'
+    __table_args__ = (
+        ForeignKeyConstraint(['conversation_id', 'owner_user_id'],
+            ['chat_conversations.id', 'chat_conversations.owner_user_id'], ondelete='CASCADE'),
+        CheckConstraint('through_ordinal > 0', name='ck_chat_checkpoint_order'),
+        CheckConstraint('policy_version > 0', name='ck_chat_checkpoint_policy'),
+        CheckConstraint('length(trim(summary)) > 0', name='ck_chat_checkpoint_summary'),
+        Index('ix_chat_checkpoint_prefix', 'conversation_id', 'through_ordinal'),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    owner_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    through_ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    input_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    policy_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    model_id: Mapped[str] = mapped_column(String(500), nullable=False)
+    previous_checkpoint_id: Mapped[str | None] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ChatContextCheckpointInput(Base):
+    """Ordered input identity, including skipped attempts, for retry invalidation."""
+    __tablename__ = 'chat_context_checkpoint_inputs'
+    checkpoint_id: Mapped[str] = mapped_column(ForeignKey('chat_context_checkpoints.id', ondelete='CASCADE'), primary_key=True)
+    ordinal: Mapped[int] = mapped_column(Integer, primary_key=True)
+    turn_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    attempt_id: Mapped[str | None] = mapped_column(String(36))
+    skipped: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
+class ChatContextCheckpointSource(Base):
+    """Server-computed union of summary dependencies; source deletion never cascades."""
+    __tablename__ = 'chat_context_checkpoint_sources'
+    checkpoint_id: Mapped[str] = mapped_column(ForeignKey('chat_context_checkpoints.id', ondelete='CASCADE'), primary_key=True)
+    document_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    revision_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    chunk_id: Mapped[str] = mapped_column(String(36), primary_key=True)

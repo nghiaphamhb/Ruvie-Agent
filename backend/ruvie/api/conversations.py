@@ -79,8 +79,11 @@ def stop(conversation_id: UUID, turn_id: UUID, body: StopTurn, request: Request,
 def retry(conversation_id: UUID, turn_id: UUID, body: RetryTurn, request: Request,
           user: str = Depends(get_authenticated_user_id)):
     from ruvie.api.chat import _sse_response
+    from threading import Event
     check_origin(request, request.app.state.settings)
     with request.app.state.session_factory() as db:
         verify_csrf(request, user, db)
     service = ChatService(request.app.state.query_embedder, request.app.state.settings, request.app.state.session_factory)
-    return _sse_response(service.start(user, None, str(body.request_id), body.model_id, str(conversation_id), str(turn_id)))
+    disconnected = Event()
+    return _sse_response(service.start(user, None, str(body.request_id), body.model_id,
+        str(conversation_id), str(turn_id), disconnected=disconnected.is_set), disconnected)

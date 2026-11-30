@@ -1,5 +1,5 @@
 import type { UiMessage } from '../../i18n/messages.ts';
-import type { Citation } from './chat-api.ts';
+import type { Citation, ContextFlag } from './chat-api.ts';
 
 export type ChatTurn = {
   id: number;
@@ -8,6 +8,8 @@ export type ChatTurn = {
   attemptId?: string;
   requestId?: string;
   contentUnavailable?: boolean;
+  contextPhase?: 'preparing' | 'ready';
+  contextFlags?: ContextFlag[];
   question: string;
   modelId?: string;
   answer: string;

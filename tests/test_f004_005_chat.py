@@ -53,7 +53,7 @@ class CapturingLlm:
         self.error = error
         self.messages: list[dict[str, str]] | None = None
 
-    def stream(self, messages: list[dict[str, str]]):
+    def stream(self, messages: list[dict[str, str]], **limits):
         self.messages = messages
         yield from self.deltas
         if self.error:
@@ -77,7 +77,13 @@ def parse_events(response) -> list[tuple[str, dict[str, object]]]:
     ]
     if events and events[0][0] == 'accepted':
         assert set(events[0][1]) == {'conversation_id', 'turn_id', 'attempt_id'}
-        return events[1:]
+        # F020 adds preparation progress before the existing answer contract.
+        for name, data in events[1:]:
+            if name == 'context':
+                assert set(data) == {'phase', 'flags'}
+                assert data['phase'] in {'preparing', 'ready'}
+                assert set(data['flags']) <= {'truncated', 'history_filtered', 'summary_failed', 'query_fallback'}
+        return [(name, data) for name, data in events[1:] if name != 'context']
     return events
 
 
