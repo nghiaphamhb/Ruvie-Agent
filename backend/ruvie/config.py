@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
+from ruvie.services.chat_context import ContextPolicy
 
 
 # Read the repository-root .env, independent of the current working directory.
@@ -63,6 +64,8 @@ class Settings:
     llm_proxy_url: str | None = None
     embedding_proxy_url: str | None = None
     llm_settings_encryption_key: str | None = field(default=None, repr=False)
+
+    chat_context_policy: ContextPolicy = field(default_factory=ContextPolicy)
 
     def __post_init__(self) -> None:
         """Accept only an explicit server-owned SOCKS5 endpoint, without API paths."""
@@ -125,4 +128,7 @@ def load_settings() -> Settings:
         None,  # Legacy proxy variables are read by network_settings_cli only.
         None,
         os.getenv("LLM_SETTINGS_ENCRYPTION_KEY", "").strip() or None,
+        ContextPolicy(context_window=int(os.getenv('CHAT_CONTEXT_WINDOW', '8192')),
+            answer_output_reserve=int(os.getenv('CHAT_CONTEXT_ANSWER_OUTPUT_RESERVE', '1536')),
+            safety_margin=int(os.getenv('CHAT_CONTEXT_SAFETY_MARGIN', '512'))),
     )

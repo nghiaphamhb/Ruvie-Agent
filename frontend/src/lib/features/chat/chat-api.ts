@@ -14,8 +14,22 @@ export type Citation = {
   software_version: string;
 };
 
+export const contextFlags = [
+  'truncated',
+  'history_filtered',
+  'summary_failed',
+  'query_fallback',
+] as const;
+export type ContextFlag = (typeof contextFlags)[number];
+export function safeContextFlags(value: unknown): ContextFlag[] {
+  return Array.isArray(value)
+    ? [...new Set(value.filter((flag): flag is ContextFlag => contextFlags.includes(flag)))]
+    : [];
+}
+
 export type ChatEvent =
   | { type: 'accepted'; conversation_id: string; turn_id: string; attempt_id: string }
+  | { type: 'context'; phase: 'preparing' | 'ready'; flags: ContextFlag[] }
   | { type: 'delta'; text: string }
   | { type: 'citations'; citations: Citation[] }
   | { type: 'completed' };
@@ -30,7 +44,10 @@ export type ChatErrorCode =
   | 'network_error'
   | 'interrupted'
   | 'protocol_error'
-  | 'history_unavailable';
+  | 'history_unavailable'
+  | 'context_limit_exceeded'
+  | 'context_preparation_timeout'
+  | 'context_changed';
 
 /** Carry a safe message key; translate only when the UI renders it. */
 export class ChatApiError extends Error {
@@ -66,16 +83,7 @@ export function isCitation(value: unknown): value is Citation {
   );
 }
 
-function parseFrame(frame: string):
-  | ChatEvent
-  | {
-      type: 'error';
-      code:
-        | 'provider_unavailable'
-        | 'generation_failed'
-        | 'embedding_unavailable'
-        | 'history_unavailable';
-    } {
+function parseFrame(frame: string): ChatEvent | { type: 'error'; code: ChatErrorCode } {
   const lines = frame.split('\n');
   const name = lines
     .find((line) => line.startsWith('event:'))
@@ -103,6 +111,14 @@ function parseFrame(frame: string):
       turn_id: data.turn_id as string,
       attempt_id: data.attempt_id as string,
     };
+  if (
+    name === 'context' &&
+    (data.phase === 'preparing' || data.phase === 'ready') &&
+    Array.isArray(data.flags) &&
+    data.flags.every((flag) => contextFlags.includes(flag))
+  ) {
+    return { type: 'context', phase: data.phase, flags: safeContextFlags(data.flags) };
+  }
   if (name === 'delta' && typeof data.text === 'string') return { type: 'delta', text: data.text };
   if (name === 'citations' && Array.isArray(data.citations) && data.citations.every(isCitation)) {
     return { type: 'citations', citations: data.citations };
@@ -113,7 +129,10 @@ function parseFrame(frame: string):
     (data.code === 'provider_unavailable' ||
       data.code === 'generation_failed' ||
       data.code === 'embedding_unavailable' ||
-      data.code === 'history_unavailable')
+      data.code === 'history_unavailable' ||
+      data.code === 'context_limit_exceeded' ||
+      data.code === 'context_preparation_timeout' ||
+      data.code === 'context_changed')
   ) {
     return { type: 'error', code: data.code };
   }

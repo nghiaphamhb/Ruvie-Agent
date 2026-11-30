@@ -42,7 +42,7 @@ class ModelAdapterTests(unittest.TestCase):
             self.assertEqual(request.headers["authorization"], "Bearer llm-secret")
             self.assertEqual(
                 json.loads(request.content),
-                {"messages": [{"role": "user", "content": "Hello"}], "model": "chat-model", "stream": True},
+                {"messages": [{"role": "user", "content": "Hello"}], "model": "chat-model", "stream": True, "max_tokens": 1536},
             )
             return httpx.Response(
                 200,

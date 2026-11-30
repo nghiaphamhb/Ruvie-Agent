@@ -16,7 +16,7 @@ class ChatRequest(BaseModel):
     model_id: str | None = Field(default=None, min_length=1)
 
 
-ChatEventType = Literal["accepted", "delta", "citations", "completed", "error"]
+ChatEventType = Literal["accepted", "context", "delta", "citations", "completed", "error"]
 
 
 @dataclass(frozen=True)

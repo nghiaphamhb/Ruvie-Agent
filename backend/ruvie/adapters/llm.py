@@ -142,7 +142,11 @@ class PinnedLlmTransport(httpx.HTTPTransport):
 class LlmAdapter(Protocol):
     """Contract for yielding answer text from role/content message dictionaries."""
 
-    def stream(self, messages: list[dict[str, str]]) -> Iterator[str]: ...
+    def stream(self, messages: list[dict[str, str]], *, max_output_tokens: int = 1536,
+               timeout: float | None = None) -> Iterator[str]: ...
+
+    def complete(self, messages: list[dict[str, str]], *, max_output_tokens: int,
+                 max_output_bytes: int, timeout: float) -> str: ...
 
 
 class OpenAICompatibleLlmAdapter:
@@ -178,11 +182,12 @@ class OpenAICompatibleLlmAdapter:
         headers = {"Accept": "application/json"}
         if self.provider.api_key:
             headers["Authorization"] = f"Bearer {self.provider.api_key}"
+        timeout = kwargs.pop("timeout", 10)
         request = client.build_request(
             method,
             f"{self.provider.base_url.rstrip('/')}{path}",
             headers=headers,
-            timeout=10,
+            timeout=timeout,
             **kwargs,
         )
         # Borrowed clients may carry Ruvie/provider cookies; none may leave this adapter.
@@ -229,29 +234,77 @@ class OpenAICompatibleLlmAdapter:
         except (httpx.HTTPError, ValueError):
             raise LlmProviderError("LLM provider could not return models") from None
 
-    def stream(self, messages: list[dict[str, str]]) -> Iterator[str]:
+    def stream(self, messages: list[dict[str, str]], *, max_output_tokens: int = 1536,
+               timeout: float | None = None) -> Iterator[str]:
         """POST /chat/completions: {model, messages, stream: true} -> delta text until [DONE]."""
+        from time import monotonic
+        if max_output_tokens < 1 or (timeout is not None and timeout <= 0):
+            raise ValueError("invalid generation limits")
+        deadline = monotonic() + timeout if timeout is not None else None
         with self._request_client() as client:
             request = self._request(
                 client,
                 "POST",
                 "/chat/completions",
-                json={"model": self.provider.model, "messages": messages, "stream": True},
+                json={"model": self.provider.model, "messages": messages, "stream": True,
+                      "max_tokens": max_output_tokens},
+                timeout=timeout if timeout is not None else 10,
             )
             with closing(client.send(request, stream=True, follow_redirects=False)) as response:
                 response.raise_for_status()
-                for line in response.iter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    data = line.removeprefix("data: ")
-                    if data == "[DONE]":
-                        return
-                    try:
-                        content = json.loads(data)["choices"][0]["delta"].get("content")
-                    except (IndexError, KeyError, TypeError, json.JSONDecodeError) as error:
-                        raise ValueError("LLM provider returned an invalid stream") from error
-                    if isinstance(content, str):
-                        yield content
+                pending = ''
+                # Check every transport chunk, including comments and partial SSE lines.
+                # Otherwise a provider sending only keepalives can outlive the total deadline.
+                for chunk in response.iter_text():
+                    if deadline is not None and monotonic() >= deadline:
+                        raise TimeoutError("completion deadline exceeded")
+                    pending += chunk
+                    if len(pending.encode('utf-8')) > 1048576:
+                        raise ValueError("LLM provider returned an oversized SSE frame")
+                    while '\n' in pending:
+                        line, pending = pending.split('\n', 1)
+                        line = line.rstrip('\r')
+                        if not line.startswith("data: "):
+                            continue
+                        data = line.removeprefix("data: ")
+                        if data == "[DONE]":
+                            return
+                        try:
+                            content = json.loads(data)["choices"][0]["delta"].get("content")
+                        except (IndexError, KeyError, TypeError, json.JSONDecodeError) as error:
+                            raise ValueError("LLM provider returned an invalid stream") from error
+                        if isinstance(content, str):
+                            yield content
+                if pending.strip():
+                    raise ValueError("LLM provider returned an incomplete stream frame")
+
+
+
+    def complete(self, messages: list[dict[str, str]], *, max_output_tokens: int,
+                 max_output_bytes: int, timeout: float) -> str:
+        """Collect private summary/rewrite output, rejecting empty or oversized results."""
+        from time import monotonic
+        if max_output_bytes < 1 or timeout <= 0:
+            raise ValueError("invalid completion limits")
+        deadline = monotonic() + timeout
+        parts, size = [], 0
+        source = self.stream(messages, max_output_tokens=max_output_tokens, timeout=timeout)
+        try:
+            for part in source:
+                if monotonic() >= deadline:
+                    raise TimeoutError("completion deadline exceeded")
+                size += len(part.encode("utf-8"))
+                if size > max_output_bytes:
+                    raise ValueError("completion output too long")
+                parts.append(part)
+            if monotonic() >= deadline:
+                raise TimeoutError("completion deadline exceeded")
+        finally:
+            source.close()
+        output = "".join(parts).strip()
+        if not output:
+            raise ValueError("empty completion output")
+        return output
 
 
 def create_llm_adapter(settings: Settings, client: httpx.Client | None = None) -> LlmAdapter:

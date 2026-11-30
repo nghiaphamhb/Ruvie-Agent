@@ -426,5 +426,13 @@
   "history.older": "Tin nhắn cũ hơn",
   "chat.errors.history_unavailable": "Chưa xác nhận được lịch sử đã lưu. Tải lại để đọc trạng thái từ server.",
   "workspace.resizeSidebar": "Điều chỉnh chiều rộng thanh bên",
-  "history.pinSoon": "Ghim hội thoại — sắp có"
+  "history.pinSoon": "Ghim hội thoại — sắp có",
+  "chat.context.preparing": "Đang chuẩn bị ngữ cảnh…",
+  "chat.context.truncated": "Một phần lịch sử đã được lược bỏ.",
+  "chat.context.history_filtered": "Một phần lịch sử không còn dùng được.",
+  "chat.context.summary_failed": "Không thể cập nhật bản tóm tắt hội thoại.",
+  "chat.context.query_fallback": "Đang tìm tài liệu bằng câu hỏi gốc.",
+  "chat.errors.context_limit_exceeded": "Câu hỏi vượt giới hạn ngữ cảnh. Hãy rút gọn câu hỏi.",
+  "chat.errors.context_preparation_timeout": "Chuẩn bị ngữ cảnh quá thời gian. Hãy thử lại.",
+  "chat.errors.context_changed": "Ngữ cảnh hội thoại đã thay đổi. Hãy thử lại."
 }

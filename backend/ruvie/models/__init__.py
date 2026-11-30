@@ -15,7 +15,9 @@ from .access import AccessGrant
 from .audit import AuditEvent
 from .llm import OrganizationLlmSettings, UserLlmSettings
 from .embedding import OrganizationEmbeddingSettings
-from .chat import ChatConversation, ChatTurn, ChatGenerationAttempt, ChatAttemptSource
+from .chat import (ChatConversation, ChatTurn, ChatGenerationAttempt, ChatAttemptSource,
+                   ChatAttemptContextSource, ChatContextCheckpoint,
+                   ChatContextCheckpointInput, ChatContextCheckpointSource)
 
 __all__ = [
     "Base",

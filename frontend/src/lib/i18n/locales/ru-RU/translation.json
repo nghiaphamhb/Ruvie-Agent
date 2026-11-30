@@ -429,5 +429,13 @@
   "history.older": "Предыдущие сообщения",
   "chat.errors.history_unavailable": "Не удалось подтвердить сохранение. Обновите данные с сервера.",
   "workspace.resizeSidebar": "Изменить ширину боковой панели",
-  "history.pinSoon": "Закрепить чат — скоро"
+  "history.pinSoon": "Закрепить чат — скоро",
+  "chat.context.preparing": "Подготовка контекста…",
+  "chat.context.truncated": "Часть истории диалога пропущена.",
+  "chat.context.history_filtered": "Часть истории диалога больше недоступна.",
+  "chat.context.summary_failed": "Не удалось обновить краткое содержание диалога.",
+  "chat.context.query_fallback": "Поиск документов по исходному вопросу.",
+  "chat.errors.context_limit_exceeded": "Вопрос превышает лимит контекста. Сократите его.",
+  "chat.errors.context_preparation_timeout": "Время подготовки контекста истекло. Повторите попытку.",
+  "chat.errors.context_changed": "Контекст диалога изменился. Повторите попытку."
 }
