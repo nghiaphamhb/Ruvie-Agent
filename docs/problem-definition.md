@@ -203,7 +203,7 @@ Yêu cầu xuyên suốt:
 
 ## 9. Kế hoạch đánh giá
 
-Đánh giá một phiên bản triển khai xác định theo [kế hoạch thực nghiệm](../specs/04-experiment-plan.md). Chỉ chấm các khả năng đã triển khai ở mốc đó; ghi rõ phần chưa có và các kiểm tra chưa thực hiện.
+Đánh giá một phiên bản triển khai xác định theo [kế hoạch thực nghiệm](04-experiment-plan.md). Chỉ chấm các khả năng đã triển khai ở mốc đó; ghi rõ phần chưa có và các kiểm tra chưa thực hiện.
 
 | Tiêu chí | Cách đánh giá |
 | --- | --- |
@@ -227,11 +227,9 @@ Kết quả mong đợi là một prototype giúp nhân viên Harmony tự xử 
 
 Tài liệu này dựa trên mẫu đề bài và phần làm rõ bối cảnh, mục tiêu tự xử lý/chuyển ticket do người dùng cung cấp, đồng thời đối chiếu:
 
-- [Product specification](../specs/01-product-spec.md): bối cảnh BIM/CAD, người dùng và phạm vi sản phẩm.
-- [Architecture](../specs/02-architecture.md) và [access control](../specs/03-access-control.md): định hướng và ranh giới quyền.
+- [Product specification](01-product-spec.md): bối cảnh BIM/CAD, người dùng và phạm vi sản phẩm.
+- [Architecture](02-architecture.md) và [access control](03-access-control.md): định hướng và ranh giới quyền.
 - [README](../README.md): chức năng và cấu hình đang sử dụng.
 - Mã active: `backend/ruvie/services/{projects,access,retrieval,chat,llm}.py`, `backend/ruvie/services/documents/`, `backend/ruvie/api/documents.py`, `backend/ruvie/models/projects.py` và `frontend/src/lib/i18n/`.
-- [Visual specifications](../specs/visual/README.md): kiến trúc runtime, ERD và sequence.
-- [Locale backlog](../specs/to-be/ui-localization-evolution.md) và [kế hoạch quản trị](../specs/to-be/admin-roadmap.md): yêu cầu tương lai đã ghi nhận.
 
 Tài liệu định hình bài toán không thay thế feature spec, API contract hoặc kế hoạch triển khai chi tiết. Mọi khả năng mới cần được cụ thể hóa và kiểm chứng trước khi ghi nhận là đã hoàn thành.

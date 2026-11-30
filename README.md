@@ -23,9 +23,8 @@ so they can apply existing troubleshooting guidance more easily.
 
 ## Setup
 
-Run commands in PowerShell from the repository root. Contributors and agents can
-find module responsibilities and data flows in
-[architecture notes](specs/02-architecture.md).
+Run commands in PowerShell from the repository root. Module responsibilities and
+data flows are documented in [architecture notes](docs/02-architecture.md).
 
 ### Backend
 

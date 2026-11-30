@@ -4,7 +4,7 @@ This document separates behavior implemented in the active application from the 
 
 ## 1. Current implemented architecture
 
-Updated against the active source tree for F012 on 2026-10-22. Keep this section aligned with active code. Repository rules remain in [AGENTS.md](../AGENTS.md). Setup and startup commands are in [README](../README.md).
+Updated against the active source tree for F012 on 2026-10-22. Keep this section aligned with active code. Setup and startup commands are in [README](../README.md).
 ### Runtime components
 
 | Component | Implementation and responsibility |
@@ -346,11 +346,8 @@ remain placeholders. There is no document preview/download API or persistent cha
 history, general system settings administration, ticket integration, automatic repair/tool execution,
 or role/software-version personalization of answers.
 
-`references/` is read-only legacy source, not an active runtime dependency. Every
-directory named `archive` is excluded from active context. Broader proposals in
-specs must not be mistaken for implemented components. Existing diagrams are
-linked from [Visual specifications](visual/README.md); compare them with
-the active source when changing a flow.
+`references/` is read-only legacy source, not an active runtime dependency.
+Broader proposals in this document must not be mistaken for implemented components.
 
 #### Workspace presentation convention
 
@@ -736,7 +733,7 @@ generation parameters để kết quả tái lập được.
 - No arbitrary shell commands, dynamic DB-stored Python tools/filters or
   unreviewed user-supplied tool servers in the MVP.
 
-F016 implementation is under validation; see [F016](feat/F016-centralized-llm-management.md) for completion evidence and remaining regression failures.
+F016 implementation is under validation.
 
 
 ## F017 implementation under validation
@@ -783,8 +780,7 @@ destination DNS pinning, TLS/hostname validation, cookie stripping, redirect
 protection and trust_env=False. Proxy endpoint DNS is validated and pinned
 separately with loopback/LAN allowed; no automatic direct fallback is introduced.
 
-See [F018](feat/F018-admin-ai-network-connections.md) and the
-[cutover guide](../docs/database-setup.md#f018-ai-network-cutover).
+See the [cutover guide](database-setup.md#f018-ai-network-cutover).
 The proxy-specific network backend classifies TCP failures at the proxy dial;
 provider DNS/TLS failures retain provider classification. Retrieval dependencies
 map pending/invalid/unavailable network resolution to a safe 503 response.
