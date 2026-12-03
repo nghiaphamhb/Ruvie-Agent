@@ -303,6 +303,11 @@
     await selectView('chat');
     await chat.open(id);
   }
+  /**
+   * Restore the workspace view and conversation from the current URL.
+   *
+   * @param moveFocus Whether to focus the restored view after navigation.
+   */
   async function restoreView(moveFocus = true) {
     const current = ++viewRestoreSequence;
     const params = new URL(window.location.href).searchParams;

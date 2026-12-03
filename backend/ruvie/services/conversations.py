@@ -162,7 +162,23 @@ class ConversationService:
 
     def context_snapshot(self, owner: str, conversation_id: str, cutoff: int,
                          policy_version: int, *, recent_limit: int = 6):
-        """Read ordered identities in batches, authorize sources, then load recent text only."""
+        """Create an authorized snapshot of conversation history.
+
+        Args:
+            owner: ID of the conversation owner.
+            conversation_id: ID of the conversation to read.
+            cutoff: Include only turns with an ordinal less than this value.
+            policy_version: Policy version used to compute the fingerprint.
+            recent_limit: Maximum number of recent eligible exchanges whose text
+                should be loaded. A value of 0 loads metadata only.
+
+        Returns:
+            A HistorySnapshot containing history metadata, recent question-and-
+            answer pairs, a fingerprint, and the history-filtered status.
+
+        Raises:
+            ConversationError: If the owner does not own the conversation.
+        """
         import hashlib
         from ruvie.services.chat_context import HistoryPair, HistorySnapshot
         self.owned(owner, conversation_id)
@@ -213,7 +229,22 @@ class ConversationService:
         return HistorySnapshot(entries, pairs, fingerprint, filtered)
 
     def context_pair(self, owner: str, conversation_id: str, entry: dict):
-        """Load one immutable exchange only after rechecking its retained dependencies."""
+        """Load and validate one question-and-answer pair from a snapshot.
+
+        Args:
+            owner: ID of the conversation owner.
+            conversation_id: ID of the conversation to read.
+            entry: Snapshot entry containing the ordinal, turn ID, attempt ID,
+                and related document sources.
+
+        Returns:
+            A HistoryPair containing the question, answer, and verified sources.
+
+        Raises:
+            ConversationError: If the owner does not own the conversation.
+            ContextError: If the sources, attempt, or exchange has changed or is
+                no longer valid.
+        """
         from ruvie.services.chat_context import HistoryPair, ContextError
         self.owned(owner, conversation_id)
         sources = set(map(tuple, entry['sources']))
