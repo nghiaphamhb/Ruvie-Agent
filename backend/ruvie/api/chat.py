@@ -17,7 +17,19 @@ router = APIRouter(tags=["chat"], route_class=HistoryRoute)
 
 
 def _sse_response(events: Iterable[ChatStreamEvent], disconnected: Event | None = None) -> StreamingResponse:
-    """Encode SSE and signal cancellation while a synchronous provider step is blocked."""
+    """Create a disconnect-aware Server-Sent Events response.
+
+    The response encodes chat events as SSE messages and signals the provided
+    event when the client disconnects or the stream finishes.
+
+    Args:
+        events: Iterable of chat events to encode and stream.
+        disconnected: Optional event used to signal stream cancellation or
+            client disconnection.
+
+    Returns:
+        A StreamingResponse configured for Server-Sent Events.
+    """
     disconnected = disconnected if disconnected is not None else Event()
     iterator, done = iter(events), object()
 
@@ -68,7 +80,25 @@ def chat(
     request: Request,
     user_id: str = Depends(get_authenticated_user_id),
 ) -> StreamingResponse:
-    """POST /chat: {message, request_id, conversation_id?, model_id?} -> durable answer SSE."""
+    """Handle a chat request and return a durable SSE response.
+
+    Validate the request origin and CSRF token, start the chat service, and
+    stream committed chat events to the authenticated user.
+
+    Args:
+        body: Validated chat request containing the message and optional
+            conversation, turn, and model identifiers.
+        request: Current FastAPI request.
+        user_id: ID of the authenticated user.
+
+    Returns:
+        A disconnect-aware StreamingResponse containing chat events encoded
+        as Server-Sent Events.
+
+    Raises:
+        HTTPException: If origin, CSRF, authentication, or request validation
+            checks fail.
+    """
     check_origin(request, request.app.state.settings)
     service = ChatService(
         request.app.state.query_embedder,
