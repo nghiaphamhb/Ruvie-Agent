@@ -93,7 +93,7 @@ class OrganizationPostgresTests(unittest.TestCase):
         from unittest.mock import patch
         from sqlalchemy import select
         from ruvie.contracts.llm import OrganizationConnectionUpdateRequest
-        from ruvie.services.llm import LlmConnectionService, LlmConfigurationConflict
+        from ruvie.services.ai.llm import LlmConnectionService, LlmConfigurationConflict
         with self.factory() as db:
             for actor in ('alpha','beta'):
                 db.get(models.User,actor).system_role='admin'
@@ -124,8 +124,8 @@ class OrganizationPostgresTests(unittest.TestCase):
     def test_admin_revoked_during_probe_cannot_commit(self):
         from unittest.mock import patch
         from ruvie.contracts.llm import OrganizationConnectionUpdateRequest
-        from ruvie.services.admin import AdminRequired
-        from ruvie.services.llm import LlmConnectionService
+        from ruvie.services.accounts import AdminRequired
+        from ruvie.services.ai.llm import LlmConnectionService
         with self.factory() as db:
             db.get(models.User,'alpha').system_role='admin'
             version=db.get(models.OrganizationLlmSettings,1).version

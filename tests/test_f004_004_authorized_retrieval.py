@@ -23,7 +23,7 @@ from ruvie.models import (
     RoleCode,
     User,
 )
-from ruvie.services.retrieval import AuthorizedRetrievalService
+from ruvie.services.documents.retrieval import AuthorizedRetrievalService
 
 
 class AuthorizedRetrievalServiceTests(unittest.TestCase):

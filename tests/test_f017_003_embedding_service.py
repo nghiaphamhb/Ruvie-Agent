@@ -8,14 +8,14 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from ruvie import models
 from ruvie.config import Settings, EmbeddingProfile
-from ruvie.services.admin import AdminRequired
+from ruvie.services.accounts import AdminRequired
 
 
 class EmbeddingServiceTests(unittest.TestCase):
     def setUp(self):
-        self.assertTrue(Path('backend/ruvie/services/embedding.py').exists(), 'embedding service missing')
+        self.assertTrue(Path('backend/ruvie/services/ai/embedding.py').exists(), 'embedding service missing')
         self.contracts = importlib.import_module('ruvie.contracts.embedding')
-        module = importlib.import_module('ruvie.services.embedding')
+        module = importlib.import_module('ruvie.services.ai.embedding')
         self.engine = create_engine('sqlite://')
         self.addCleanup(self.engine.dispose)
         models.Base.metadata.create_all(self.engine)

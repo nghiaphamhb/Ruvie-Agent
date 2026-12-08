@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 import test_f005_007_e2e as fixtures
 from ruvie.contracts.admin import CreateAccountRequest
 from ruvie.models import AccessGrant, AuditEvent, AuthSession, Base, Document, Membership, User
-from ruvie.services.access import DocumentAccessService
+from ruvie.services.documents.access import DocumentAccessService
 from ruvie.services.audit import AuditEventWriter
 from ruvie.services.auth import AuthService, hash_password, verify_password
 
@@ -25,9 +25,9 @@ PASSWORD = " account-test-password "
 
 class AccountHelpers:
     def load_admin_service(self):
-        self.assertIsNotNone(importlib.util.find_spec("ruvie.services.admin"),
+        self.assertIsNotNone(importlib.util.find_spec("ruvie.services.accounts"),
                              "Admin account use cases must have a service")
-        self.admin = importlib.import_module("ruvie.services.admin")
+        self.admin = importlib.import_module("ruvie.services.accounts")
 
     def command(self, **changes):
         return CreateAccountRequest(**{

@@ -10,7 +10,7 @@ from ruvie.api.conversations import HistoryRoute
 from ruvie.api.security import check_origin, verify_csrf
 from ruvie.contracts.chat import ChatRequest, ChatStreamEvent
 from ruvie.dependencies import get_authenticated_user_id
-from ruvie.services.chat import ChatService
+from ruvie.services.chat.service import ChatService
 
 
 router = APIRouter(tags=["chat"], route_class=HistoryRoute)

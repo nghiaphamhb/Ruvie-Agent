@@ -11,8 +11,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ruvie import models
 from ruvie.config import Settings, EmbeddingProfile, LlmProviderSettings
-from ruvie.services.llm import LlmConnectionService
-from ruvie.services.admin import AdminRequired
+from ruvie.services.ai.llm import LlmConnectionService
+from ruvie.services.accounts import AdminRequired
 
 
 class OrganizationLlmTests(unittest.TestCase):

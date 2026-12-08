@@ -16,7 +16,7 @@ const input = {
   system_role: 'admin',
 };
 async function api() {
-  const result = await import('../src/lib/features/admin/admin-api.ts').catch(() => null);
+  const result = await import('../src/lib/features/accounts/accounts-api.ts').catch(() => null);
   assert.ok(result, 'Admin account HTTP client must exist');
   return result;
 }

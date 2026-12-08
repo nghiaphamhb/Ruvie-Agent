@@ -1,0 +1,674 @@
+import {
+  DocumentsApiError,
+  getCompanyDocumentProcessingStatus,
+  listCompanyDocuments,
+  uploadCompanyDocument,
+  type CompanyDocument,
+  type CompanyDocumentStatus,
+} from './company-documents-api.ts';
+
+/** Largest accepted upload: 25 MiB, counted in bytes. */
+export const MAX_COMPANY_DOCUMENT_BYTES = 26_214_400;
+
+/** Largest accepted title, counted in Unicode code points after trimming. */
+export const MAX_COMPANY_DOCUMENT_TITLE_LENGTH = 500;
+
+// Error codes match the server's HTTP 422 codes, so one set of translations covers both.
+export type UploadFileError = 'file_empty' | 'file_too_large' | 'file_type_unsupported';
+export type DocumentTitleError = 'title_required' | 'title_too_long';
+// Draft-only codes: 'file_required' matches the server code; 'file_multiple' exists only in the UI.
+export type DraftFileError = UploadFileError | 'file_required' | 'file_multiple';
+
+/** Longest wait for an upload response before its outcome counts as unknown: 5 minutes. */
+const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
+
+// 'unknown': the request ended without a valid answer, so the server may have stored the file.
+export type UploadPhase = 'idle' | 'sending' | 'unknown';
+// session_check: CSRF or Origin was rejected; the session must be verified, the role is unchanged.
+export type UploadFormError =
+  'validation_error' | 'upload_failed' | 'service_unavailable' | 'session_check';
+// Shown in the Documents view after a receipt; hiddenByFilter means the new row may be filtered out.
+export type UploadReceiptNotice = { title: string; hiddenByFilter: boolean };
+// A followed document that reached a final status while the user was waiting.
+export type StatusAnnouncement = { title: string; status: 'ready' | 'failed' };
+
+/** Delay between status rounds while a document is pending or running. */
+const POLL_INTERVAL_MS = 2000;
+/** Each document is followed for at most 5 minutes before the user must refresh it. */
+const TRACK_LIMIT_MS = 5 * 60 * 1000;
+
+// Processing only moves forward: pending -> running -> ready/failed.
+const STATUS_RANK: Record<CompanyDocumentStatus, number> = {
+  pending: 0,
+  running: 1,
+  ready: 2,
+  failed: 2,
+};
+
+function isTerminal(status: CompanyDocumentStatus): boolean {
+  return status === 'ready' || status === 'failed';
+}
+
+type KnownStatus = { status: CompanyDocumentStatus; error_code: string | null };
+
+/** Return the MIME type expected for a supported extension, or null if unsupported. */
+function expectedMimeType(extension: string): string | null {
+  if (extension === 'pdf') return 'application/pdf';
+  if (extension === 'txt') return 'text/plain';
+  return null;
+}
+
+/**
+ * Suggest a document title from a file name.
+ *
+ * Only the last extension is dropped: "a.b.pdf" becomes "a.b". A name without
+ * an extension, or one that starts with its only dot (".txt"), is kept as is.
+ */
+export function suggestDocumentTitle(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  return dot > 0 ? filename.slice(0, dot) : filename;
+}
+
+/**
+ * Check a selected file before any upload request.
+ *
+ * The extension decides the type. A non-empty browser MIME type must agree with it;
+ * an empty MIME type is accepted because browsers may omit it. This check does not
+ * prove the content is safe or valid UTF-8: the backend must verify the real bytes.
+ *
+ * Returns:
+ *   The first error code found, or null when the file may be sent.
+ */
+export function validateUploadFile(file: File): UploadFileError | null {
+  const dot = file.name.lastIndexOf('.');
+  const extension = dot >= 0 ? file.name.slice(dot + 1).toLowerCase() : '';
+  const expected = expectedMimeType(extension);
+  const mime = file.type.split(';')[0].trim().toLowerCase();
+  if (expected === null || (mime !== '' && mime !== expected)) return 'file_type_unsupported';
+  if (file.size === 0) return 'file_empty';
+  if (file.size > MAX_COMPANY_DOCUMENT_BYTES) return 'file_too_large';
+  return null;
+}
+
+/** Check a title after trimming; the length counts code points, so one emoji counts as one. */
+export function validateDocumentTitle(title: string): DocumentTitleError | null {
+  const trimmed = title.trim();
+  if (trimmed === '') return 'title_required';
+  if ([...trimmed].length > MAX_COMPANY_DOCUMENT_TITLE_LENGTH) return 'title_too_long';
+  return null;
+}
+
+/**
+ * Own the document list and the admin upload draft for one authenticated workspace.
+ *
+ * Args:
+ *   csrfToken: Token of the current session, sent with every upload.
+ *   onexpired: Called once when the server answers 401; the owner is disposed first.
+ *   onadminrequired: Called when the server refuses an upload with 403 admin_required.
+ *     Upload stays locked until the caller confirms the role and calls restoreUpload.
+ */
+export function createCompanyDocumentsState({
+  csrfToken,
+  onexpired,
+  onadminrequired = () => {},
+}: {
+  csrfToken: string;
+  onexpired: () => void;
+  onadminrequired?: () => void;
+}) {
+  const state = $state({
+    query: '',
+    status: undefined as CompanyDocumentStatus | undefined, // for filter
+    items: [] as CompanyDocument[],
+    nextCursor: null as string | null,
+    loading: false,
+    loadingMore: false,
+    loaded: false,
+    error: null as 'load_failed' | null,
+    // Upload draft lives only in memory; it is never written to storage or the URL.
+    uploadOpen: false,
+    draftFile: null as File | null,
+    draftTitle: '',
+    // True after the user types a title, so a new file does not overwrite their text.
+    draftTitleEdited: false,
+    fileError: null as DraftFileError | null,
+    titleError: null as DocumentTitleError | null,
+    uploadPhase: 'idle' as UploadPhase,
+    formError: null as UploadFormError | null,
+    receiptNotice: null as UploadReceiptNotice | null,
+    // True when at least one document passed the 5-minute window without finishing.
+    processingTimedOut: false,
+    // True after a 403 admin_required, until the caller confirms the admin role again.
+    uploadLocked: false,
+    // Last followed document that became ready or failed, read out by screen readers.
+    statusAnnouncement: null as StatusAnnouncement | null,
+  });
+  let disposed = false;
+  let controller: AbortController | null = null;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let uploadController: AbortController | null = null;
+  // One ID per draft: a manual resend of the same draft reuses it, so a backend
+  // with idempotency support can recognise the duplicate. Reset when the draft changes.
+  let draftRequestId: string | null = null;
+  // Receipts from this workspace, re-added to an unfiltered first page if an older
+  // list response arrives without them.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Lookup cache, not rendered state.
+  const acceptedDocuments = new Map<string, CompanyDocument>();
+  // Newest status seen per document, from receipts, list pages or status polls.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Lookup cache, not rendered state.
+  const knownStatuses = new Map<string, KnownStatus>();
+  // Followed documents: document ID -> time tracking started (ms).
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Lookup cache, not rendered state.
+  const tracked = new Map<string, number>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Lookup cache, not rendered state.
+  const timedOutIds = new Set<string>();
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  // True while one status round runs, so rounds never overlap or duplicate requests.
+  let pollRunning = false;
+  const pollController = new AbortController();
+
+  function isFiltered(): boolean {
+    return state.query.trim() !== '' || state.status !== undefined;
+  }
+
+  /** Add receipts that an older unfiltered list response does not contain yet. */
+  function withAcceptedDocuments(items: CompanyDocument[]): CompanyDocument[] {
+    if (isFiltered()) return items;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Temporary lookup, not reactive state.
+    const present = new Set(items.map((document) => document.document_id));
+    const missing = [...acceptedDocuments.values()].filter(
+      (document) => !present.has(document.document_id),
+    );
+    return [...missing, ...items];
+  }
+
+  /** Clear results when their search/filter context changes. */
+  function resetList() {
+    clearTimeout(searchTimer);
+    searchTimer = undefined;
+    controller?.abort();
+    controller = null;
+    state.items = [];
+    state.nextCursor = null;
+    state.loading = false;
+    state.loadingMore = false;
+    state.loaded = false;
+    state.error = null;
+  }
+
+  function setQuery(query: string) {
+    if (disposed || query === state.query) return;
+    state.query = query;
+    resetList();
+    state.loading = true;
+    searchTimer = setTimeout(() => {
+      void reload();
+    }, 300);
+  }
+
+  /**
+   * Record a status for one document unless it would move processing backwards.
+   *
+   * A terminal status is final. Rows in the list and stored receipts are updated,
+   * and a finished document stops being followed.
+   */
+  function applyStatus(id: string, next: KnownStatus) {
+    const known = knownStatuses.get(id);
+    if (
+      known &&
+      (isTerminal(known.status) || STATUS_RANK[next.status] < STATUS_RANK[known.status])
+    ) {
+      return;
+    }
+    knownStatuses.set(id, next);
+    state.items = state.items.map((item) =>
+      item.document_id === id ? { ...item, ...next } : item,
+    );
+    const accepted = acceptedDocuments.get(id);
+    if (accepted) acceptedDocuments.set(id, { ...accepted, ...next });
+    if (isTerminal(next.status)) {
+      // Announce only a followed document that finishes now, not rows loaded already final.
+      const title = accepted?.title ?? state.items.find((item) => item.document_id === id)?.title;
+      if (tracked.has(id) && title !== undefined) {
+        state.statusAnnouncement = { title, status: next.status as 'ready' | 'failed' };
+      }
+      tracked.delete(id);
+    }
+  }
+
+  /** Use the newest known status for a list row, so an older page cannot regress it. */
+  function withKnownStatus(item: CompanyDocument): CompanyDocument {
+    const known = knownStatuses.get(item.document_id);
+    if (
+      known &&
+      (isTerminal(known.status) || STATUS_RANK[known.status] > STATUS_RANK[item.status])
+    ) {
+      return { ...item, ...known };
+    }
+    knownStatuses.set(item.document_id, { status: item.status, error_code: item.error_code });
+    return item;
+  }
+
+  /** Follow every pending or running row, including rows loaded after a page reload. */
+  function trackActive(items: CompanyDocument[]) {
+    for (const item of items) {
+      if (isTerminal(item.status)) tracked.delete(item.document_id);
+      else track(item.document_id);
+    }
+  }
+
+  /** Start following one document and schedule a status round. */
+  function track(id: string) {
+    if (!tracked.has(id)) tracked.set(id, Date.now());
+    timedOutIds.delete(id);
+    state.processingTimedOut = timedOutIds.size > 0;
+    schedulePoll();
+  }
+
+  /** Schedule the next round unless one is already running or waiting. */
+  function schedulePoll() {
+    if (disposed || pollRunning || pollTimer !== undefined || tracked.size === 0) return;
+    pollTimer = setTimeout(() => {
+      pollTimer = undefined;
+      void pollOnce();
+    }, POLL_INTERVAL_MS);
+  }
+
+  /** Ask once for every followed document, then schedule the next round. */
+  async function pollOnce() {
+    if (disposed || pollRunning) return;
+    pollRunning = true;
+    try {
+      const now = Date.now();
+      for (const [id, startedAt] of [...tracked]) {
+        if (now - startedAt >= TRACK_LIMIT_MS) {
+          tracked.delete(id);
+          timedOutIds.add(id);
+        }
+      }
+      state.processingTimedOut = timedOutIds.size > 0;
+      await Promise.all([...tracked.keys()].map(pollDocument));
+    } finally {
+      pollRunning = false;
+      schedulePoll();
+    }
+  }
+
+  /** Ask for one document's status; errors other than 401 keep the last known status. */
+  async function pollDocument(id: string) {
+    try {
+      const result = await getCompanyDocumentProcessingStatus(id, pollController.signal);
+      if (disposed) return;
+      applyStatus(id, { status: result.status, error_code: result.error_code });
+    } catch (error) {
+      if (disposed) return;
+      if (error instanceof DocumentsApiError && error.status === 401) {
+        dispose();
+        onexpired();
+      }
+      // Any other error does not mean processing failed; the next round asks again.
+    }
+  }
+
+  /** Follow documents that passed the 5-minute window again, starting a new window. */
+  function refreshStatuses() {
+    if (disposed) return;
+    for (const id of [...timedOutIds]) track(id);
+    if (!pollRunning) {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+      void pollOnce();
+    }
+  }
+
+  /** Hide the receipt notice; the accepted document stays in the list. */
+  function dismissReceipt() {
+    if (disposed) return;
+    state.receiptNotice = null;
+  }
+
+  async function setStatus(status: CompanyDocumentStatus | undefined) {
+    if (disposed || status === state.status) return;
+    state.status = status;
+    resetList();
+    await reload();
+  }
+
+  async function reload() {
+    if (disposed) return;
+    clearTimeout(searchTimer);
+    searchTimer = undefined;
+    controller?.abort();
+    const request = new AbortController();
+    controller = request;
+    state.loading = true;
+    state.error = null;
+    state.loadingMore = false;
+    try {
+      const page = await listCompanyDocuments(
+        { query: state.query, status: state.status },
+        request.signal,
+      );
+      // Ignore superseded requests, even if the transport ignores abort.
+      if (disposed || controller !== request) return;
+      state.items = withAcceptedDocuments(page.items).map(withKnownStatus);
+      state.nextCursor = page.next_cursor;
+      trackActive(state.items);
+      state.loaded = true;
+    } catch (error) {
+      if (disposed || controller !== request) return;
+      if (error instanceof DocumentsApiError && error.status === 401) {
+        dispose();
+        onexpired();
+        return;
+      }
+      state.error = 'load_failed';
+    } finally {
+      if (!disposed && controller === request) {
+        controller = null;
+        state.loading = false;
+      }
+    }
+  }
+
+  async function loadMore() {
+    if (disposed || state.loading || state.loadingMore || !state.loaded || !state.nextCursor) {
+      return;
+    }
+    const request = new AbortController();
+    controller = request;
+    state.loadingMore = true;
+    state.error = null;
+    try {
+      const page = await listCompanyDocuments(
+        { query: state.query, status: state.status, cursor: state.nextCursor },
+        request.signal,
+      );
+      if (disposed || controller !== request) return;
+      // Keep the existing order and replace duplicate IDs with server data.
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Temporary merge index, not reactive state.
+      const documents = new Map(state.items.map((document) => [document.document_id, document]));
+      const pageItems = page.items.map(withKnownStatus);
+      for (const document of pageItems) {
+        documents.set(document.document_id, document);
+      }
+      state.items = [...documents.values()];
+      state.nextCursor = page.next_cursor;
+      trackActive(pageItems);
+    } catch (error) {
+      if (disposed || controller !== request) return;
+      if (error instanceof DocumentsApiError && error.status === 401) {
+        dispose();
+        onexpired();
+        return;
+      }
+      state.error = 'load_failed';
+    } finally {
+      if (!disposed && controller === request) {
+        controller = null;
+        state.loadingMore = false;
+      }
+    }
+  }
+
+  /** Open the upload dialog; an unsent draft from earlier in this workspace is kept. */
+  function openUpload() {
+    if (disposed || state.uploadLocked) return;
+    state.uploadOpen = true;
+  }
+
+  /**
+   * Drop the upload draft because admin access is gone or doubtful.
+   *
+   * The dialog closes and the file, title, request ID and messages are cleared. A
+   * request already sent is not cancelled: the server decides, and a receipt from it is
+   * still shown, but a late error no longer reopens anything.
+   */
+  function discardUpload() {
+    if (disposed) return;
+    draftRequestId = null;
+    state.formError = null;
+    if (state.uploadPhase !== 'sending') state.uploadPhase = 'idle';
+    resetDraft();
+  }
+
+  /** Unlock upload after the caller has confirmed that the user is still an admin. */
+  function restoreUpload() {
+    if (disposed) return;
+    state.uploadLocked = false;
+  }
+
+  /** Close the upload dialog without discarding the draft. */
+  function closeUpload() {
+    // While a request runs the dialog stays open, so its outcome is not lost.
+    if (state.uploadPhase === 'sending') return;
+    state.uploadOpen = false;
+  }
+
+  /** A changed draft is a new upload: drop its request ID and any stale outcome message. */
+  function draftChanged() {
+    draftRequestId = null;
+    state.formError = null;
+    if (state.uploadPhase === 'unknown') state.uploadPhase = 'idle';
+  }
+
+  /**
+   * Take the files chosen by the picker or dropped on the dialog.
+   *
+   * Only one valid file is accepted. When the choice has several files or an invalid
+   * file, the error is shown and the previous valid file stays selected. Nothing is sent.
+   */
+  function selectFiles(files: ArrayLike<File>) {
+    if (disposed || state.uploadPhase === 'sending' || files.length === 0) return;
+    if (files.length > 1) {
+      state.fileError = 'file_multiple';
+      return;
+    }
+    const file = files[0];
+    const error = validateUploadFile(file);
+    if (error !== null) {
+      state.fileError = error;
+      return;
+    }
+    state.draftFile = file;
+    state.fileError = null;
+    draftChanged();
+    // Replace the title only when it is empty or still the automatic suggestion.
+    if (!state.draftTitleEdited || state.draftTitle.trim() === '') {
+      state.draftTitle = suggestDocumentTitle(file.name);
+      state.draftTitleEdited = false;
+      state.titleError = null;
+    }
+  }
+
+  /** Store the title typed by the user and clear the old title error. */
+  function setTitle(title: string) {
+    if (disposed || state.uploadPhase === 'sending') return;
+    state.draftTitle = title;
+    state.draftTitleEdited = true;
+    state.titleError = null;
+    draftChanged();
+  }
+
+  /** Remove the selected file; the title is kept. */
+  function removeFile() {
+    if (disposed || state.uploadPhase === 'sending') return;
+    state.draftFile = null;
+    state.fileError = null;
+    draftChanged();
+  }
+
+  /**
+   * Check the whole draft and show every local error at once.
+   *
+   * Returns:
+   *   True when the draft may be submitted.
+   */
+  function validateDraft(): boolean {
+    if (disposed) return false;
+    state.fileError =
+      state.draftFile === null ? 'file_required' : validateUploadFile(state.draftFile);
+    state.titleError = validateDocumentTitle(state.draftTitle);
+    return state.fileError === null && state.titleError === null;
+  }
+
+  /** Drop the draft and close the dialog. */
+  function resetDraft() {
+    state.uploadOpen = false;
+    state.draftFile = null;
+    state.draftTitle = '';
+    state.draftTitleEdited = false;
+    state.fileError = null;
+    state.titleError = null;
+  }
+
+  /**
+   * Send the draft once and record what the server answered.
+   *
+   * Only one request runs at a time. The request is never retried automatically: a
+   * network error, a timeout, a 5xx or an unreadable answer leaves the phase 'unknown'
+   * and keeps the draft, because the server may already have stored the file.
+   */
+  async function submitUpload() {
+    if (disposed || state.uploadLocked || state.uploadPhase === 'sending') return;
+    state.formError = null;
+    const file = state.draftFile;
+    if (!validateDraft() || file === null) return;
+    const requestId = (draftRequestId ??= crypto.randomUUID());
+    const request = new AbortController();
+    uploadController = request;
+    const timer = setTimeout(() => request.abort(), UPLOAD_TIMEOUT_MS);
+    state.uploadPhase = 'sending';
+    try {
+      const receipt = await uploadCompanyDocument(
+        { file, title: state.draftTitle, request_id: requestId },
+        csrfToken,
+        request.signal,
+      );
+      if (disposed || uploadController !== request) return;
+      acceptReceipt(receipt.document);
+    } catch (error) {
+      if (disposed || uploadController !== request) return;
+      if (error instanceof DocumentsApiError && error.status === 401) {
+        dispose();
+        onexpired();
+        return;
+      }
+      applyUploadError(error);
+    } finally {
+      clearTimeout(timer);
+      if (!disposed && uploadController === request) uploadController = null;
+    }
+  }
+
+  /** Map a failed upload to field errors, a form error or the unknown phase. */
+  function applyUploadError(error: unknown) {
+    state.uploadPhase = 'idle';
+    // The draft was discarded while the request ran (access lost): nothing to report on.
+    if (!state.uploadOpen && state.draftFile === null) return;
+    const status =
+      error instanceof DocumentsApiError && error.kind === 'http' ? error.status : undefined;
+    const code = error instanceof DocumentsApiError ? error.code : undefined;
+    if (status === 403 && code === 'admin_required') {
+      // Lock first, so nothing can be sent again before the caller checks the role.
+      state.uploadLocked = true;
+      discardUpload();
+      onadminrequired();
+      return;
+    }
+    // 404/405/501: the company library API is missing; never fall back to the project API.
+    if (status === 404 || status === 405 || status === 501) {
+      state.formError = 'service_unavailable';
+    } else if (status === undefined || status === 408 || status >= 500) {
+      state.uploadPhase = 'unknown';
+    } else if (status === 422) {
+      if (code === 'title_required' || code === 'title_too_long') state.titleError = code;
+      else if (
+        code === 'file_required' ||
+        code === 'file_empty' ||
+        code === 'file_too_large' ||
+        code === 'file_type_unsupported'
+      )
+        state.fileError = code;
+      else state.formError = 'validation_error';
+    } else if (status === 403 && (code === 'csrf_invalid' || code === 'origin_not_allowed')) {
+      // A session problem, not a role change: keep the draft and the admin role.
+      state.formError = 'session_check';
+    } else {
+      state.formError = 'upload_failed';
+    }
+  }
+
+  /** Show the accepted document, drop the draft and close the dialog. */
+  function acceptReceipt(document: CompanyDocument) {
+    acceptedDocuments.set(document.document_id, document);
+    const hiddenByFilter = isFiltered();
+    if (!hiddenByFilter) {
+      const index = state.items.findIndex((item) => item.document_id === document.document_id);
+      state.items =
+        index === -1
+          ? [document, ...state.items]
+          : state.items.map((item, i) => (i === index ? document : item));
+    }
+    state.receiptNotice = { title: document.title, hiddenByFilter };
+    state.uploadPhase = 'idle';
+    draftRequestId = null;
+    applyStatus(document.document_id, {
+      status: document.status,
+      error_code: document.error_code,
+    });
+    if (!isTerminal(document.status)) track(document.document_id);
+    resetDraft();
+  }
+
+  function dispose() {
+    disposed = true;
+    clearTimeout(searchTimer);
+    searchTimer = undefined;
+    state.query = '';
+    state.status = undefined;
+    controller?.abort();
+    controller = null;
+    state.items = [];
+    state.nextCursor = null;
+    state.loading = false;
+    state.loadingMore = false;
+    state.loaded = false;
+    state.error = null;
+    uploadController?.abort();
+    uploadController = null;
+    draftRequestId = null;
+    acceptedDocuments.clear();
+    state.uploadPhase = 'idle';
+    state.formError = null;
+    state.receiptNotice = null;
+    clearTimeout(pollTimer);
+    pollTimer = undefined;
+    pollController.abort();
+    knownStatuses.clear();
+    tracked.clear();
+    timedOutIds.clear();
+    state.processingTimedOut = false;
+    state.uploadLocked = false;
+    state.statusAnnouncement = null;
+    resetDraft();
+  }
+  return Object.assign(state, {
+    reload,
+    loadMore,
+    setQuery,
+    setStatus,
+    openUpload,
+    closeUpload,
+    discardUpload,
+    restoreUpload,
+    selectFiles,
+    setTitle,
+    removeFile,
+    validateDraft,
+    submitUpload,
+    refreshStatuses,
+    dismissReceipt,
+    dispose,
+  });
+}

@@ -11,9 +11,9 @@ import httpcore
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-from ruvie.adapters.llm import InvalidLlmUrl, LlmProviderError, OpenAICompatibleLlmAdapter, PinnedLlmTransport, create_llm_adapter
+from ruvie.adapters.llm import InvalidLlmUrl, LlmProviderError, OpenAICompatibleLlmAdapter, PinnedLlmTransport
 from ruvie.config import LlmProviderSettings, load_settings
-from ruvie.services.llm import LlmConnectionService
+from ruvie.services.ai.llm import LlmConnectionService
 from ruvie.contracts.network import NetworkConfig
 from ruvie.adapters.network import normalize_proxy_url, InvalidNetworkConfiguration, ProxyUnavailableError
 
@@ -41,11 +41,6 @@ class RecordingStream(httpcore.MockStream):
 
 
 class LlmProxyTests(unittest.TestCase):
-    def test_proxy_is_explicit_server_configuration_with_direct_default(self):
-        with patch.dict(os.environ, ENVIRONMENT, clear=True), patch("ruvie.config.load_dotenv"):
-            self.assertIsNone(getattr(load_settings(), "llm_proxy_url", "missing"))
-            os.environ["LLM_PROXY_URL"] = " " + PROXY + " "
-            self.assertIsNone(load_settings().llm_proxy_url)  # DB-only runtime
 
     def test_invalid_proxy_configuration_fails_without_echoing_credentials(self):
         for value in ("http://user:secret@proxy:8080", "socks5://", "socks5://proxy:bad", "socks5://proxy:0", "socks5://proxy:1080/path", "socks5://proxy:1080?q=secret"):
@@ -55,7 +50,7 @@ class LlmProxyTests(unittest.TestCase):
                 self.assertNotIn("secret", str(raised.exception))
 
     def test_service_routes_discovery_and_chat_through_proxy_with_pinned_tls_identity(self):
-        settings = SimpleNamespace(llm_allowed_local_origins=(), llm_proxy_url=PROXY)
+        settings = SimpleNamespace(llm_allowed_local_origins=())
         adapter = LlmConnectionService(None, settings)._adapter(LlmProviderSettings("https://llm.test/v1", "a", "test-key"), NetworkConfig(mode="proxy", proxy_url=PROXY))
         for operation, body in ((lambda: adapter.list_models(), b'{"data":[{"id":"a"}]}'), (lambda: list(adapter.stream([{"role": "user", "content": "hello"}])), b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n')):
             stream = RecordingStream(body)
@@ -113,11 +108,6 @@ class LlmProxyTests(unittest.TestCase):
         self.assertEqual(connect.call_count, 1)
         self.assertEqual(connect.call_args.kwargs["host"], "127.0.0.1")
 
-    def test_factory_propagates_proxy_and_local_permissions(self):
-        settings = SimpleNamespace(llm=LlmProviderSettings("https://llm.test/v1"), llm_allowed_local_origins=("http://localhost:11434",), llm_proxy_url=PROXY)
-        adapter = create_llm_adapter(settings)
-        self.assertIsNone(adapter.proxy_url)  # Legacy settings never select a runtime route.
-        self.assertEqual(adapter.allowed_local_origins, settings.llm_allowed_local_origins)
 
 
 if __name__ == "__main__":

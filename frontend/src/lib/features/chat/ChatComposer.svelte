@@ -1,14 +1,13 @@
 <script lang="ts">
   import { tick, onDestroy } from 'svelte';
   import { i18n } from '../../i18n/index.ts';
-  import WorkspaceIcon from '../../shared/WorkspaceIcon.svelte';
+  import Icon from '../../shared/Icon.svelte';
   let {
     draft,
     disabled,
     busy = false,
     oninput,
     onsubmit,
-    onattach,
     onstop = () => {},
     onexpand = () => {},
   }: {
@@ -17,7 +16,6 @@
     busy?: boolean;
     oninput: (value: string) => void;
     onsubmit: (event: SubmitEvent) => void;
-    onattach: () => void;
     onstop?: () => void;
     onexpand?: (expanded: boolean) => void;
   } = $props();
@@ -99,7 +97,7 @@
         type="button"
         aria-label={$i18n.t('chat.uploadDocuments')}
         title={$i18n.t('chat.uploadDocuments')}
-        onclick={onattach}><WorkspaceIcon name="plus" /></button
+        disabled><Icon name="plus" /></button
       >
 
       {#if busy}<button

@@ -1,5 +1,6 @@
 import type { UiMessage } from '../../i18n/messages.ts';
-import type { Citation, ContextFlag } from './chat-api.ts';
+import type { Citation } from '../documents/citations/citation.ts';
+import type { ContextFlag } from './chat-api.ts';
 
 export type ChatTurn = {
   id: number;

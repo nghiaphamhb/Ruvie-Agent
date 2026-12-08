@@ -3,11 +3,21 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import unquote, urlparse
 
-from ruvie.services.documents.upload import UploadValidationError
 
 
 # Internal upload root; storage URIs must never be returned as public download links.
 DEFAULT_BLOB_ROOT = Path(__file__).resolve().parents[3] / "data" / "uploads"
+
+
+class BlobStore(Protocol):
+    """Private storage contract; returned URIs stay inside backend services."""
+
+    def put(self, *, key: str, content: bytes, mime_type: str) -> str: ...
+
+    def get(self, uri: str) -> bytes: ...
+
+    def delete(self, uri: str) -> None: ...
+
 
 
 class S3Client(Protocol):
@@ -52,6 +62,8 @@ class LocalBlobStore:
         """Resolve a key and reject traversal outside the private storage root."""
         path = (self.root / key).resolve()
         if not path.is_relative_to(self.root):
+            from ruvie.services.documents.upload import UploadValidationError
+
             raise UploadValidationError("blob key must stay inside local storage")
         return path
 

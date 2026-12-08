@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadState, catalog, citation, json, frame } from './state-loader.mjs';
+import { loadState, catalog, json, frame } from './state-loader.mjs';
 
 test('Stop retains committed partial text and retry uses the durable turn without duplicating the question', async () => {
   const module = await loadState('../src/lib/features/chat/chat-state.svelte.ts');
@@ -85,50 +85,8 @@ test('Stop retains committed partial text and retry uses the durable turn withou
   }
 });
 
-test('documents search keeps the newest query and disposal ignores an old account 401', async () => {
-  const module = await loadState('../src/lib/features/documents/documents-state.svelte.ts');
-  assert.ok(module, 'Documents feature owner must exist');
-  const originalFetch = globalThis.fetch;
-  const pending = [];
-  let expired = 0;
-  try {
-    globalThis.fetch = (path, init) =>
-      new Promise((resolve) => pending.push({ path, init, resolve }));
-    const docs = module.createDocumentsState({
-      csrfToken: 'csrf',
-      onexpired() {
-        expired++;
-      },
-    });
-    docs.query = 'first';
-    const first = docs.search();
-    docs.query = 'second';
-    const second = docs.search();
-    assert.equal(pending.length, 2);
-    assert.deepEqual(JSON.parse(pending[1].init.body), { query: 'second', limit: 10 });
-    pending[1].resolve(
-      json([{ chunk_id: 'ch', document_id: 'd', text: 'Second result', citation }]),
-    );
-    await second;
-    assert.equal(docs.results[0].text, 'Second result');
-    pending[0].resolve(json([], 401));
-    await first;
-    assert.equal(expired, 0);
-    assert.equal(docs.results[0].text, 'Second result');
-    docs.query = 'third';
-    const last = docs.search();
-    docs.dispose();
-    pending[2].resolve(json([], 401));
-    await last;
-    assert.equal(expired, 0);
-    assert.equal(docs.results.length, 0);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
 test('LLM initialization is idempotent and failed preference change preserves the confirmed model', async () => {
-  const module = await loadState('../src/lib/features/llm/llm-state.svelte.ts');
+  const module = await loadState('../src/lib/features/ai/models/models-state.svelte.ts');
   assert.ok(module, 'LLM feature owner must exist');
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -160,48 +118,6 @@ test('LLM initialization is idempotent and failed preference change preserves th
     llm.dispose();
     assert.equal(llm.apiKey, undefined);
     assert.equal(llm.catalog, null);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('retrieve rejects malformed source payload without exposing raw content', async () => {
-  const api = await import('../src/lib/features/documents/documents-api.ts');
-  assert.equal(typeof api.retrieveDocuments, 'function', 'Validated retrieval client must exist');
-  const originalFetch = globalThis.fetch;
-  try {
-    globalThis.fetch = async () => json([{ text: '<secret>', citation: { title: 'bad' } }]);
-    await assert.rejects(
-      api.retrieveDocuments('query'),
-      (e) => e instanceof api.DocumentsApiError && !e.message.includes('secret'),
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('editing a query while its response is pending does not display results for the old text', async () => {
-  const { createDocumentsState } = await loadState(
-    '../src/lib/features/documents/documents-state.svelte.ts',
-  );
-  const originalFetch = globalThis.fetch;
-  let resolveRequest;
-  try {
-    globalThis.fetch = () => new Promise((resolve) => (resolveRequest = resolve));
-    const docs = createDocumentsState({
-      csrfToken: 'csrf',
-      onexpired() {
-        assert.fail('unexpected logout');
-      },
-    });
-    docs.query = 'old';
-    const pending = docs.search();
-    docs.query = 'edited';
-    resolveRequest(json([{ chunk_id: 'ch', document_id: 'd', text: 'Old text', citation }]));
-    await pending;
-    assert.deepEqual(docs.results, []);
-    assert.equal(docs.query, 'edited');
-    docs.dispose();
   } finally {
     globalThis.fetch = originalFetch;
   }

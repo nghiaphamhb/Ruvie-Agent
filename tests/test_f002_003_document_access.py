@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from ruvie.services.access import DocumentAccessService, MembershipRepository
+from ruvie.services.documents.access import DocumentAccessService
 from ruvie.models import AccessGrant, Base, Document, Membership, Project, Role, RoleCode, User
 
 
@@ -79,8 +79,6 @@ class DocumentAccessTests(unittest.TestCase):
 
     def test_membership_and_matching_role_limit_documents_to_the_project(self) -> None:
         with Session(self.engine) as session:
-            self.assertTrue(MembershipRepository.has_membership(session, "user-alpha", "project-alpha"))
-            self.assertFalse(MembershipRepository.has_membership(session, "user-alpha", "project-beta"))
             self.assertEqual(self.readable_document_ids(session), ["alpha-readable"])
             self.assertFalse(
                 DocumentAccessService.can_read_document(session, "user-alpha", "beta-active-grant", at=self.now)

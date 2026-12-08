@@ -25,7 +25,7 @@ const listedAccount = {
   created_at: '2026-10-23T12:00:00Z',
 };
 async function owner(callbacks = {}) {
-  const module = await loadState('../src/lib/features/admin/admin-state.svelte.ts');
+  const module = await loadState('../src/lib/features/accounts/accounts-state.svelte.ts');
   assert.ok(module, 'Admin state owner must exist');
   return module.createAdminState({
     csrfToken: 'actor',

@@ -18,7 +18,7 @@ from typing import Protocol
 
 import httpx
 
-from ruvie.config import EmbeddingProfile, EmbeddingProviderSettings, LlmProviderSettings, Settings
+from ruvie.config import EmbeddingProfile, EmbeddingProviderSettings, LlmProviderSettings
 from ruvie.adapters.llm import OpenAICompatibleLlmAdapter, normalize_llm_url
 
 
@@ -133,14 +133,3 @@ class OpenAICompatibleQueryEmbedder:
     def _post(self, path: str, payload: dict[str, object]) -> httpx.Response:
         """POST a JSON batch without ambient proxies or redirect credential forwarding."""
         return self._send('POST', path, json=payload)
-
-
-def create_query_embedder(
-    settings: Settings,
-    client: httpx.Client | None = None,
-) -> OpenAICompatibleQueryEmbedder:
-    """Build the adapter from server settings; reject a missing embedding provider."""
-    if settings.embedding_provider is None:
-        raise RuntimeError("embedding provider is not configured")
-    return OpenAICompatibleQueryEmbedder(settings.embedding_provider, settings.embedding_profile, client,
-                                        allowed_local_origins=settings.llm_allowed_local_origins, proxy_url=None)

@@ -14,7 +14,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from ruvie.config import load_settings
 from ruvie.main import app, lifespan
 from ruvie import worker_cli
-from ruvie.adapters.embedding import create_query_embedder
 from ruvie.contracts.network import NetworkConfig
 from ruvie.adapters.network import normalize_proxy_url, InvalidNetworkConfiguration, ProxyUnavailableError
 from test_llm_proxy import RecordingStream
@@ -36,12 +35,6 @@ def settings(extra=None):
 
 
 class EmbeddingProxyTests(unittest.TestCase):
-    def test_embedding_proxy_is_optional_and_independent_of_llm_proxy(self):
-        self.assertIsNone(getattr(settings(), "embedding_proxy_url", None))
-        configured = settings({"EMBEDDING_PROXY_URL": " " + PROXY + " ", "LLM_PROXY_URL": "socks5://127.0.0.1:12334"})
-        self.assertIsNone(configured.embedding_proxy_url)  # runtime ignores legacy env
-        self.assertIsNone(configured.llm_proxy_url)
-        self.assertIsNone(getattr(settings({"LLM_PROXY_URL": PROXY}), "embedding_proxy_url", None))
 
     def test_invalid_embedding_proxy_is_rejected_without_credentials_in_error(self):
         for value in ("http://user:secret@proxy:8080", "socks5://", "socks5://proxy:bad", "socks5://proxy:0", "socks5://proxy:1080/path", "socks5://proxy:1080?q=secret"):
@@ -52,7 +45,7 @@ class EmbeddingProxyTests(unittest.TestCase):
 
     def exercise_embedding(self, owner, configured, proxy_url=None):
         """Exercise the guarded operation adapter used by both runtime resolvers."""
-        from ruvie.services.embedding import EmbeddingConnectionService
+        from ruvie.services.ai.embedding import EmbeddingConnectionService
         from ruvie.config import LlmProviderSettings
         adapter=EmbeddingConnectionService(None,configured)._adapter(
             LlmProviderSettings('https://embed.test/v1',api_key='test-key'),

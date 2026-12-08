@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from ruvie.services.retrieval import DocumentRetrievalService
+from ruvie.services.documents.access import DocumentAccessService
 from ruvie.models import Base, Document, Membership, Project, Role, RoleCode, User
 
 
@@ -60,7 +60,7 @@ class DocumentRetrievalTests(unittest.TestCase):
 
     def test_retrieval_never_materializes_documents_outside_the_users_project(self) -> None:
         with Session(self.engine) as session:
-            documents = DocumentRetrievalService.retrieve_documents(session, "user-alpha")
+            documents = list(session.scalars(DocumentAccessService.readable_documents_statement(session, "user-alpha")))
 
         self.assertEqual([document.id for document in documents], ["document-alpha"])
 

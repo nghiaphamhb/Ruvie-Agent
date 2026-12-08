@@ -63,8 +63,7 @@ try {
     resultCode = 'validation_error',
     slow = false,
     release;
-  let uploadRelease,
-    sessionRelease,
+  let sessionRelease,
     sessionMode = 'normal';
   let directoryAccount = {
     id: 'user-1',
@@ -141,17 +140,6 @@ try {
         selected_model_id: 'one',
         selection_required: false,
       });
-    if (api === '/documents/upload') {
-      await new Promise((resolve) => {
-        uploadRelease = resolve;
-      });
-      return json(
-        { document_id: 'doc', revision_id: 'rev', job_id: 'job', status: 'pending' },
-        202,
-      );
-    }
-    if (api === '/documents/revisions/rev/status')
-      return json({ revision_id: 'rev', status: 'ready', error_code: null });
     if (api === '/admin/users/list') {
       if (presenceFailure) return json({ detail: { code: 'account_lookup_unavailable' } }, 503);
       const query = new URLSearchParams(url.search);
@@ -445,37 +433,7 @@ try {
   checks++;
 
   await page.getByRole('navigation').getByRole('button', { name: 'Tài liệu', exact: true }).click();
-  await page.locator('.upload-form select').selectOption('p');
-  await page.getByLabel('Tên tài liệu', { exact: true }).fill('Upload survives navigation');
-  await page.getByLabel('Phần mềm', { exact: true }).fill('CAD');
-  await page.getByLabel('Phiên bản', { exact: true }).fill('1');
-  await page
-    .locator('.upload-form input[type=file]')
-    .setInputFiles({ name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('sample') });
-  await page.evaluate(() => {
-    window.originalUploadInput = document.querySelector('.upload-form input[type=file]');
-  });
-  await page.locator('.upload-submit').click();
-  await openAdmin();
-  assert.equal(
-    await page.evaluate(
-      () => window.originalUploadInput === document.querySelector('.upload-form input[type=file]'),
-    ),
-    true,
-  );
-  while (!uploadRelease) await new Promise((resolve) => setTimeout(resolve, 10));
-  uploadRelease();
-  await page.goBack();
-  await page.locator('.upload-status').getByText('Sẵn sàng', { exact: true }).waitFor();
-  assert.equal(
-    await page.getByLabel('Tên tài liệu', { exact: true }).inputValue(),
-    'Upload survives navigation',
-  );
-  assert.equal(
-    await page.locator('.upload-form input[type=file]').evaluate((el) => el.files[0].name),
-    'sample.txt',
-  );
-  checks++;
+  assert.equal(await page.locator('.upload-form').count(), 0);
 
   await openAdmin();
   await openForm();

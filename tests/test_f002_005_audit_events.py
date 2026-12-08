@@ -9,8 +9,31 @@ from sqlalchemy.orm import Session
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from ruvie.services.retrieval import DocumentRetrievalService
-from ruvie.models import AuditEvent, Base, Document, Membership, Project, Role, RoleCode, User
+from ruvie.services.documents.retrieval import AuthorizedRetrievalService
+from ruvie.models import (AuditEvent, Base, Document, DocumentRevision, DocumentChunk,
+                          Membership, Project, RevisionIngestionState, Role, RoleCode, User)
+
+
+def seed_ready_chunks(session: Session) -> None:
+    """Create searchable revisions and chunks for the test documents."""
+    documents = list(session.scalars(select(Document)))
+    for document in documents:
+        session.add(DocumentRevision(
+            id=f"revision-{document.id}", document_id=document.id, project_id=document.project_id,
+            revision_number=1, content_hash="a" * 64, blob_uri="file:///private",
+            mime_type="text/plain", size_bytes=5, software="CAD", software_version="1",
+            ingestion_state=RevisionIngestionState.READY, embedding_model_id="baai/bge-m3",
+            embedding_dimension=1024, embedding_distance_metric="cosine",
+        ))
+    session.commit()
+    for document in documents:
+        session.add(DocumentChunk(
+            id=f"chunk-{document.id}", document_revision_id=f"revision-{document.id}",
+            document_id=document.id, project_id=document.project_id, ordinal=0,
+            text="guide", content_hash="a" * 64, start_offset=0, end_offset=5,
+            software="CAD", software_version="1", embedding=[0.1] * 1024,
+        ))
+    session.commit()
 
 
 class DocumentRetrievalAuditTests(unittest.TestCase):
@@ -60,22 +83,21 @@ class DocumentRetrievalAuditTests(unittest.TestCase):
 
     def test_retrieval_appends_allow_and_deny_audit_events_without_leaking_denied_document(self) -> None:
         with Session(self.engine) as session:
-            allowed = DocumentRetrievalService.retrieve_document(session, "user-alpha", "document-alpha")
-            denied = DocumentRetrievalService.retrieve_document(session, "user-alpha", "document-beta")
-            allowed_id = allowed.id if allowed else None
+            seed_ready_chunks(session)
+            allowed = AuthorizedRetrievalService(session).retrieve("user-alpha", [0.1] * 1024)
+            self.assertEqual([hit.document_id for hit in allowed], ["document-alpha"])
+            session.get(Document, "document-alpha").allowed_role_codes = []
             session.commit()
+            self.assertEqual(AuthorizedRetrievalService(session).retrieve("user-alpha", [0.1] * 1024), [])
+            events = list(session.scalars(select(AuditEvent)))
+            self.assertEqual(sorted(event.outcome for event in events), ["allow", "deny"])
+            allowed_audit = next(event for event in events if event.outcome == "allow")
+            denied_audit = next(event for event in events if event.outcome == "deny")
+            self.assertEqual((allowed_audit.resource_id, allowed_audit.project_id),
+                             ("document-alpha", "project-alpha"))
+            self.assertIsNone(denied_audit.project_id)
+            self.assertNotIn(denied_audit.resource_id, {"document-alpha", "document-beta"})
 
-            events = list(session.scalars(select(AuditEvent).order_by(AuditEvent.resource_id)))
-
-        self.assertEqual(allowed_id, "document-alpha")
-        self.assertIsNone(denied)
-        self.assertEqual(
-            [(event.resource_id, event.outcome, event.project_id) for event in events],
-            [
-                ("document-alpha", "allow", "project-alpha"),
-                ("document-beta", "deny", None),
-            ],
-        )
 
 
 if __name__ == "__main__":

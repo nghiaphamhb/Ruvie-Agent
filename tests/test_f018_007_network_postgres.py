@@ -1,4 +1,4 @@
-"""F018 migration and cutover against disposable PostgreSQL; never the app DB."""
+"""Verify network migrations and runtime routes against disposable PostgreSQL."""
 import os
 import subprocess
 import sys
@@ -65,35 +65,6 @@ class NetworkPostgresTests(unittest.TestCase):
             for table in ('organization_llm_settings', 'organization_embedding_settings'):
                 self.assertEqual(tuple(db.execute(text(f'SELECT version, base_url FROM {table}')).one()), (0, None))
 
-    def test_existing_version_zero_stays_pending_and_cutover_is_atomic(self):
-        self.upgrade('0013_org_embedding_settings')
-        self.upgrade()
-        self.assertEqual(self.networks(), [(None, None), (None, None)])
-        from sqlalchemy.orm import Session
-        from ruvie.models import User, AuditEvent
-        from ruvie.contracts.network import NetworkConfig
-        from ruvie.network_settings_cli import convert
-        from sqlalchemy import select, func
-        from ruvie.services.admin import AdminRequired
-        direct = NetworkConfig(mode='direct', proxy_url=None)
-        proxy = NetworkConfig(mode='proxy', proxy_url='socks5://127.0.0.1:1080')
-        with Session(self.engine) as db:
-            db.add(User(id='admin', email='admin@test', display_name='Admin', system_role='admin'))
-            db.add(User(id='employee', email='employee@test', display_name='Employee'))
-            db.commit()
-            with self.assertRaises(AdminRequired):
-                convert(db, 'employee', 0, 0, proxy, direct)
-            with self.assertRaises(ValueError):
-                convert(db, 'admin', 0, 1, proxy, direct)
-            self.assertEqual(self.networks(), [(None, None), (None, None)])
-            with patch('ruvie.network_settings_cli.AuditEventWriter.append', side_effect=[None, RuntimeError('audit failed')]):
-                with self.assertRaises(RuntimeError):
-                    convert(db, 'admin', 0, 0, proxy, direct)
-            self.assertEqual(self.networks(), [(None, None), (None, None)])
-            self.assertTrue(convert(db, 'admin', 0, 0, proxy, direct))
-            self.assertFalse(convert(db, 'admin', 0, 0, direct, direct))
-            self.assertEqual(db.scalar(select(func.count()).select_from(AuditEvent)), 2)
-        self.assertEqual(self.networks(), [('proxy', 'socks5://127.0.0.1:1080'), ('direct', None)])
 
     def test_upgrade_preserves_routes_and_postgres_rejects_invalid_pairs(self):
         self.upgrade('0014_ai_network_connections')
@@ -115,8 +86,8 @@ class NetworkPostgresTests(unittest.TestCase):
         from sqlalchemy.orm import Session
         from ruvie.config import Settings, EmbeddingProfile
         from ruvie.models import User
-        from ruvie.services.llm import LlmConnectionService
-        from ruvie.services.embedding import EmbeddingConnectionService
+        from ruvie.services.ai.llm import LlmConnectionService
+        from ruvie.services.ai.embedding import EmbeddingConnectionService
         from ruvie.contracts.llm import OrganizationConnectionUpdateRequest
         from ruvie.contracts.embedding import EmbeddingConnectionRequest
         from test_f018_002_network_transport import local_socks_proxy

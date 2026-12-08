@@ -15,11 +15,11 @@ test('organization form exposes explicit key actions, verify/apply and controlle
   });
   try {
     const { default: Form } = await server.ssrLoadModule(
-      '/src/lib/features/llm/LlmConnectionForm.svelte',
+      '/src/lib/features/ai/connections/LlmConnectionForm.svelte',
     );
     const { render } = await server.ssrLoadModule('svelte/server');
     const { default: EmbeddingForm } = await server.ssrLoadModule(
-      '/src/lib/features/embedding/EmbeddingConnectionForm.svelte',
+      '/src/lib/features/ai/connections/EmbeddingConnectionForm.svelte',
     );
     const { initI18n } = await server.ssrLoadModule('/src/lib/i18n/index.ts');
     await initI18n();

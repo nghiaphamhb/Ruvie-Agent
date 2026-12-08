@@ -264,7 +264,7 @@ class PasswordChangeConcurrencyTests(unittest.TestCase):
             self.assertTrue(verify_password(FIRST_PASSWORD, db.get(User, "alpha").password_hash))
 
     def test_admin_reset_winning_after_change_revokes_retained_session_and_overwrites_hash(self):
-        from ruvie.services.admin import AdminAccountService
+        from ruvie.services.accounts import AdminAccountService
 
         with self.factory() as db:
             db.add(User(
@@ -315,7 +315,7 @@ class PasswordChangeConcurrencyTests(unittest.TestCase):
             self.assertEqual(db.query(AuditEvent).filter_by(action="account.update").count(), 1)
 
     def test_admin_reset_winning_first_makes_waiting_change_reject_revoked_session(self):
-        from ruvie.services.admin import AdminAccountService
+        from ruvie.services.accounts import AdminAccountService
 
         with self.factory() as db:
             db.add(User(
@@ -323,7 +323,7 @@ class PasswordChangeConcurrencyTests(unittest.TestCase):
                 password_hash=hash_password("reset-admin-password"), system_role="admin", is_active=True,
             ))
             db.commit()
-        from ruvie.services import admin as admin_module
+        from ruvie.services import accounts as admin_module
 
         reset_hash_started = threading.Event()
         change_started = threading.Event()

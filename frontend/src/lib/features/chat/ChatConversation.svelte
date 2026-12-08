@@ -2,10 +2,12 @@
   import { i18n } from '../../i18n/index.ts';
   import { tick, onMount } from 'svelte';
   import type { ChatTurn } from './chat-turn.ts';
-  import type { ModelsResult } from '../llm/llm-api.ts';
+  import type { ModelsResult } from '../ai/models/models-api.ts';
   import CitationSources from './CitationSources.svelte';
-  import AnswerContent from './AnswerContent.svelte';
-  import { copyText } from './copy.ts';
+  import AnswerContent from './rendering/AnswerContent.svelte';
+  import { copyText } from './rendering/copy.ts';
+  import Icon from '../../shared/Icon.svelte';
+  import type { MessageKey } from '../../i18n/messages.ts';
   let {
     turns,
     visible,
@@ -29,6 +31,99 @@
   } = $props();
   let conversation: HTMLDivElement;
   let turnList: HTMLElement;
+  const actionsId = $props.id();
+  let actionMenu: HTMLDivElement;
+  let actionTrigger: HTMLButtonElement | null = null;
+  let actionTurn = $state<ChatTurn | null>(null);
+  let actionsOpen = $state(false);
+  let menuPosition = $state({ left: 8, top: 8 });
+  let hint = $state<{ key: MessageKey; left: number; top: number; above: boolean } | null>(null);
+
+  function showHint(event: FocusEvent | PointerEvent, key: MessageKey) {
+    if (actionsOpen) return;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const above = box.top >= 48;
+    hint = {
+      key,
+      left: Math.max(140, Math.min(innerWidth - 140, box.left + box.width / 2)),
+      top: above ? box.top - 8 : box.bottom + 8,
+      above,
+    };
+  }
+  function leaveHint(event: PointerEvent) {
+    if (event.currentTarget !== document.activeElement) hint = null;
+  }
+  function closeActions(restoreFocus = true) {
+    actionMenu?.hidePopover();
+    actionsOpen = false;
+    hint = null;
+    if (restoreFocus) actionTrigger?.focus();
+  }
+  // Reuse AccountMenu's native popover and focus behavior outside the scroll container.
+  async function toggleActions(event: MouseEvent, turn: ChatTurn) {
+    const trigger = event.currentTarget as HTMLButtonElement;
+    if (actionsOpen && actionTrigger === trigger) {
+      closeActions();
+      return;
+    }
+    actionTrigger = trigger;
+    actionTurn = turn;
+    hint = null;
+    await tick();
+    actionMenu.showPopover();
+    actionsOpen = true;
+    const box = trigger.getBoundingClientRect();
+    const width = actionMenu.offsetWidth;
+    const height = actionMenu.offsetHeight;
+    menuPosition = {
+      left: Math.max(8, Math.min(box.left, innerWidth - width - 8)),
+      top:
+        box.bottom + height + 8 <= innerHeight - 8
+          ? box.bottom + 8
+          : Math.max(8, box.top - height - 8),
+    };
+    actionMenu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  }
+  function actionsToggled(event: ToggleEvent) {
+    actionsOpen = event.newState === 'open';
+    const focused = document.activeElement;
+    if (
+      !actionsOpen &&
+      actionTrigger?.isConnected &&
+      (focused === document.body || actionMenu.contains(focused))
+    )
+      actionTrigger.focus();
+  }
+  function actionsKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeActions();
+    } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const buttons = [...actionMenu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? buttons.length - 1
+            : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next]?.focus();
+    }
+  }
+  function retryAction(modelId?: string) {
+    const turn = actionTurn;
+    closeActions();
+    if (turn) onretry(turn.id, modelId);
+  }
+  $effect(() => {
+    if (
+      actionsOpen &&
+      (!visible || busy || retryDisabled || !turns.some((turn) => turn.id === actionTurn?.id))
+    )
+      closeActions(false);
+    if (!visible) hint = null;
+  });
   onMount(() => {
     const observer = new ResizeObserver(() => {
       if (visible && followOutput && conversation)
@@ -42,6 +137,8 @@
     lastTurnId = 0;
   function handleScroll() {
     if (!visible) return;
+    hint = null;
+    if (actionsOpen) closeActions(false);
     readingPosition = conversation.scrollTop;
     followOutput = conversation.scrollHeight - readingPosition - conversation.clientHeight < 80;
   }
@@ -75,6 +172,16 @@
     });
   });
 </script>
+
+<svelte:window
+  onkeydown={(event) => {
+    if (event.key === 'Escape') hint = null;
+  }}
+  onresize={() => {
+    hint = null;
+    closeActions(false);
+  }}
+/>
 
 <div class="conversation-region">
   <div class="conversation" bind:this={conversation} onscroll={handleScroll}>
@@ -133,24 +240,34 @@
                   citations={turn.citations}
                 />{/if}
               <div class="message-actions">
-                {#if turn.answer}<button type="button" onclick={() => copyText(turn.answer)}
-                    >{$i18n.t('chat.copy')}</button
-                  >{/if}
+                {#if turn.answer}
+                  <button
+                    class="icon-action"
+                    type="button"
+                    aria-label={$i18n.t('chat.copy')}
+                    onpointerenter={(event) => showHint(event, 'chat.copy')}
+                    onpointerleave={leaveHint}
+                    onfocus={(event) => showHint(event, 'chat.copy')}
+                    onblur={() => (hint = null)}
+                    onclick={() => copyText(turn.answer)}><Icon name="copy" size={18} /></button
+                  >
+                {/if}
                 {#if ['completed', 'error', 'stopped', 'interrupted'].includes(turn.status)}
                   <button
+                    class="icon-action"
                     type="button"
+                    aria-label={$i18n.t('chat.actions')}
+                    aria-haspopup="menu"
+                    aria-expanded={actionsOpen && actionTurn?.id === turn.id}
+                    aria-controls={actionsId}
                     disabled={busy || retryDisabled}
-                    onclick={() => onretry(turn.id)}
-                    >{$i18n.t(
-                      turn.status === 'completed' ? 'chat.regenerate' : 'chat.retry',
-                    )}</button
+                    onpointerenter={(event) => showHint(event, 'chat.actions')}
+                    onpointerleave={leaveHint}
+                    onfocus={(event) => showHint(event, 'chat.actions')}
+                    onblur={() => (hint = null)}
+                    onclick={(event) => toggleActions(event, turn)}
+                    ><Icon name="dots" size={18} /></button
                   >
-                  {#if turn.error?.key === 'chat.retryModel' && catalog?.selected_model_id}<button
-                      type="button"
-                      disabled={busy || retryDisabled}
-                      onclick={() => onretry(turn.id, catalog?.selected_model_id ?? undefined)}
-                      >{$i18n.t('chat.retrySelected')}</button
-                    >{/if}
                 {/if}
               </div>
             </div>
@@ -158,9 +275,66 @@
         </article>{/each}
     </section>
   </div>
-  {#if !followOutput}<button class="jump-bottom" type="button" onclick={toBottom}
-      >{$i18n.t('chat.latest')} ↓</button
-    >{/if}
+  {#if !followOutput}
+    <button
+      class="jump-bottom"
+      type="button"
+      aria-label={$i18n.t('chat.latest')}
+      onpointerenter={(event) => showHint(event, 'chat.latest')}
+      onpointerleave={leaveHint}
+      onfocus={(event) => showHint(event, 'chat.latest')}
+      onblur={() => (hint = null)}
+      onclick={() => {
+        hint = null;
+        toBottom();
+      }}><Icon name="arrow-down" size={20} /></button
+    >
+  {/if}
+  <div
+    id={actionsId}
+    class="answer-actions-menu"
+    role="menu"
+    tabindex="-1"
+    aria-label={$i18n.t('chat.actions')}
+    popover="auto"
+    bind:this={actionMenu}
+    ontoggle={actionsToggled}
+    onkeydown={actionsKeydown}
+    style:left={`${menuPosition.left}px`}
+    style:top={`${menuPosition.top}px`}
+  >
+    {#if actionTurn}
+      <button
+        type="button"
+        role="menuitem"
+        disabled={busy || retryDisabled}
+        onclick={() => retryAction()}
+        ><Icon name="retry" size={18} />{$i18n.t(
+          actionTurn.status === 'completed' ? 'chat.regenerate' : 'chat.retry',
+        )}</button
+      >
+      {#if actionTurn.error?.key === 'chat.retryModel' && catalog?.selected_model_id}
+        <button
+          type="button"
+          role="menuitem"
+          disabled={busy || retryDisabled}
+          onclick={() => retryAction(catalog?.selected_model_id ?? undefined)}
+          ><Icon name="retry" size={18} />{$i18n.t('chat.retrySelected')}</button
+        >
+      {/if}
+    {/if}
+  </div>
+  {#if hint}
+    <div
+      class="action-hint"
+      class:hint-above={hint.above}
+      role="tooltip"
+      style:left={`${hint.left}px`}
+      style:top={`${hint.top}px`}
+    >
+      {$i18n.t(hint.key)}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -249,9 +423,8 @@
   }
   .message-actions {
     display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 12px;
+    gap: 4px;
+    margin-top: 8px;
   }
   button {
     min-height: 44px;
@@ -265,12 +438,96 @@
   button:disabled {
     opacity: 0.55;
   }
+  .icon-action,
+  .jump-bottom {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    cursor: pointer;
+  }
+  .icon-action {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 8px;
+  }
+  .icon-action:hover,
+  .icon-action[aria-expanded='true'],
+  .answer-actions-menu button:hover {
+    background: var(--soft);
+    color: var(--ink);
+  }
+  .icon-action[aria-haspopup='menu'] {
+    color: var(--ink);
+  }
+  .icon-action[aria-haspopup='menu'] :global(svg) {
+    stroke-width: 3;
+  }
+  .icon-action:disabled {
+    cursor: default;
+  }
   .jump-bottom {
     position: absolute;
     bottom: 14px;
     left: 50%;
     transform: translateX(-50%);
+    border-radius: 50%;
     box-shadow: 0 4px 16px #0004;
-    white-space: nowrap;
+  }
+  .jump-bottom:hover {
+    background: var(--soft);
+  }
+  .answer-actions-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: max-content;
+    min-width: 180px;
+    max-width: min(320px, calc(100vw - 16px));
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: 0 8px 24px #0004;
+  }
+  .answer-actions-menu button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    border: 0;
+    padding: 8px 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .answer-actions-menu button :global(svg) {
+    flex: none;
+  }
+  .answer-actions-menu button:focus-visible {
+    outline: 2px solid var(--focus-color);
+    outline-offset: -2px;
+  }
+  .action-hint {
+    position: fixed;
+    z-index: 40;
+    transform: translateX(-50%);
+    max-width: min(260px, calc(100vw - 16px));
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 12px;
+    line-height: 1.4;
+    pointer-events: none;
+    box-shadow: 0 4px 12px #0003;
+  }
+  .hint-above {
+    transform: translate(-50%, -100%);
   }
 </style>

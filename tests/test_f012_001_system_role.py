@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 import test_f005_007_e2e as fixtures
 from ruvie.models import AccessGrant, Document, User, UserLlmSettings
-from ruvie.services.access import DocumentAccessService
+from ruvie.services.documents.access import DocumentAccessService
 
 
 class SystemRoleModelTests(unittest.TestCase):
@@ -114,7 +114,8 @@ class SystemRolePostgresTests(unittest.TestCase):
         with self.engine.connect() as db:
             return {
                 table: list(db.execute(text(
-                    "SELECT to_jsonb(entry) - 'system_role' - 'last_active_at' - 'last_seen_at' - 'base_url' - 'api_key' - 'models' FROM " + table + " AS entry "
+                    "SELECT to_jsonb(entry) - 'system_role' - 'last_active_at' - 'last_seen_at' - 'base_url' - 'api_key' - 'models' "
+                    "- 'scope' - 'updated_at' - 'original_filename' - 'upload_request_id' FROM " + table + " AS entry "
                     "ORDER BY " + ("user_id" if table == "user_llm_settings" else "id")
                 )).scalars())
                 for table in tables

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import OrganizationModelPolicyEditor from '../../src/lib/features/llm/OrganizationModelPolicyEditor.svelte';
+  import OrganizationModelPolicyEditor from '../../src/lib/features/ai/connections/OrganizationModelPolicyEditor.svelte';
 
   interface ModelItem {
     id: string;

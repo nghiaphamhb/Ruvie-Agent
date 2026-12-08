@@ -6,7 +6,7 @@ import time
 from sqlalchemy import select, func, text
 from ruvie.contracts.admin import SetAccountActivityRequest
 from ruvie.models import User
-from ruvie.services.admin import AdminAccountService, AuthenticationRequired
+from ruvie.services.accounts import AdminAccountService, AuthenticationRequired
 import test_f005_007_e2e as fixtures
 
 class ActivityConcurrencyTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class ActivityConcurrencyTests(unittest.TestCase):
 
     def test_deactivation_and_self_demotion_keep_active_admin(self):
         from ruvie.contracts.admin import UpdateAccountRequest
-        from ruvie.services.admin import LastActiveAdmin
+        from ruvie.services.accounts import LastActiveAdmin
         fixture = fixtures.F005007EndToEndTests()
         fixture.setUp()
         self.addCleanup(fixture.tearDown)
@@ -130,7 +130,7 @@ class ActivityConcurrencyTests(unittest.TestCase):
     def test_actor_is_rechecked_after_waiting_for_advisory_lock(self):
         from threading import Event
         from sqlalchemy import text
-        from ruvie.services.admin import AdminRequired
+        from ruvie.services.accounts import AdminRequired
         fixture = fixtures.F005007EndToEndTests()
         fixture.setUp()
         self.addCleanup(fixture.tearDown)

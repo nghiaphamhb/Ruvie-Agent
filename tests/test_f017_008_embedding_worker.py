@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ruvie.models import DocumentChunk, DocumentRevision, IngestionJob, IngestionJobState, RevisionIngestionState
 from ruvie.services.documents.ingestion import DocumentIngestionWorker
-from ruvie.services.embedding import EmbeddingUnavailableError
+from ruvie.services.ai.embedding import EmbeddingUnavailableError
 import test_f005_004_ingestion as fixtures
 
 

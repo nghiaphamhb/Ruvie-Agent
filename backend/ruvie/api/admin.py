@@ -14,7 +14,7 @@ from ruvie.contracts.admin import (
     SetAccountActivityRequest,
 )
 from ruvie.dependencies import get_admin_user_id, get_session
-from ruvie.services.admin import (
+from ruvie.services.accounts import (
     AccountNotFound, AdminAccountService, AdminRequired, AuthenticationRequired, EmailTaken,
     LastActiveAdmin, SelfDeactivationForbidden,
 )

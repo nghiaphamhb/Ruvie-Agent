@@ -13,10 +13,10 @@ from ruvie.contracts.embedding import (
     EmbeddingConnectionDraft, EmbeddingConnectionRequest, EmbeddingConnectionResponse,
     EmbeddingCatalogResponse, EmbeddingVerificationResponse,
 )
-from ruvie.services.embedding import EmbeddingConnectionService, EmbeddingUnavailableError
-from ruvie.services.admin import AdminRequired, AuthenticationRequired
-from ruvie.services.llm import LlmConfigurationConflict
-from ruvie.services.llm_secrets import LlmSecretError
+from ruvie.services.ai.embedding import EmbeddingConnectionService, EmbeddingUnavailableError
+from ruvie.services.accounts import AdminRequired, AuthenticationRequired
+from ruvie.services.ai.llm import LlmConfigurationConflict
+from ruvie.services.ai.secrets import LlmSecretError
 from ruvie.adapters.network import InvalidNetworkConfiguration, ProxyUnavailableError, NetworkConfigurationPendingError
 from ruvie.adapters.llm import InvalidLlmUrl
 

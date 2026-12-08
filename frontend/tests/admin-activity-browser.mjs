@@ -204,14 +204,14 @@ try {
   await page.getByRole('button', { name: 'Mở lại tài khoản Directory User' }).click();
   dialog = page.getByRole('dialog', { name: 'Mở lại tài khoản?' });
   const reactivateColor = await dialog
-    .getByRole('button', { name: 'Mở lại', exact: true })
+    .getByRole('button', { name: 'Mở lại tài khoản', exact: true })
     .evaluate((button) => getComputedStyle(button).backgroundColor);
   const greenChannels = reactivateColor.match(/\d+/g).map(Number);
   assert.ok(
     greenChannels[1] > greenChannels[0] * 2 && greenChannels[1] > greenChannels[2],
     'reactivation confirmation has a green background',
   );
-  await dialog.getByRole('button', { name: 'Mở lại', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Mở lại tài khoản', exact: true }).click();
   await page.getByRole('button', { name: 'Khóa tài khoản Directory User' }).waitFor();
   assert.equal(patches, 2);
   failure = 'last_active_admin';
@@ -307,7 +307,7 @@ try {
   slow = true;
   await page.getByRole('button', { name: 'Разблокировать Directory User' }).click();
   const delayedDialog = page.getByRole('dialog', { name: 'Разблокировать аккаунт?' });
-  await delayedDialog.getByRole('button', { name: 'Разблокировать', exact: true }).click();
+  await delayedDialog.getByRole('button', { name: 'Разблокировать аккаунт', exact: true }).click();
   await delayedDialog.locator('button:disabled').last().waitFor();
   await page.keyboard.press('Escape');
   await delayedDialog.waitFor({ state: 'hidden' });
@@ -327,7 +327,7 @@ try {
   slow = true;
   await page.getByRole('button', { name: 'Заблокировать Directory User' }).click();
   const identityDialog = page.getByRole('dialog', { name: 'Заблокировать аккаунт?' });
-  await identityDialog.getByRole('button', { name: 'Заблокировать', exact: true }).click();
+  await identityDialog.getByRole('button', { name: 'Заблокировать аккаунт', exact: true }).click();
   await identityDialog.locator('button:disabled').last().waitFor();
   sessionId = 'new-actor';
   await page.goto(origin + '/?view=admin-users');
@@ -347,7 +347,7 @@ try {
   await page.getByRole('button', { name: 'Разблокировать Directory User' }).click();
   await page
     .getByRole('dialog', { name: 'Разблокировать аккаунт?' })
-    .getByRole('button', { name: 'Разблокировать', exact: true })
+    .getByRole('button', { name: 'Разблокировать аккаунт', exact: true })
     .click();
   await page.locator('.accounts-panel').waitFor({ state: 'hidden' });
   sessionRole = 'admin';
@@ -357,7 +357,7 @@ try {
   await page.getByRole('button', { name: 'Разблокировать Directory User' }).click();
   await page
     .getByRole('dialog', { name: 'Разблокировать аккаунт?' })
-    .getByRole('button', { name: 'Разблокировать', exact: true })
+    .getByRole('button', { name: 'Разблокировать аккаунт', exact: true })
     .click();
   await page.locator('#email').waitFor();
   assert.deepEqual(errors, []);

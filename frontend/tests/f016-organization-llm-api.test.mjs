@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 test('admin client sends cookie/CSRF and explicit key actions only to admin endpoints', async () => {
-  const api = await import('../src/lib/features/llm/organization-llm-api.ts').catch(() => null);
+  const api = await import('../src/lib/features/ai/connections/organization-llm-api.ts').catch(
+    () => null,
+  );
   assert.ok(api, 'organization API client is missing');
   const previous = globalThis.fetch;
   const calls = [];
@@ -55,7 +57,9 @@ test('admin client sends cookie/CSRF and explicit key actions only to admin endp
 });
 
 test('admin errors keep safe codes and never retry a mutation or expose raw detail', async () => {
-  const api = await import('../src/lib/features/llm/organization-llm-api.ts').catch(() => null);
+  const api = await import('../src/lib/features/ai/connections/organization-llm-api.ts').catch(
+    () => null,
+  );
   assert.ok(api);
   const previous = globalThis.fetch;
   let calls = 0;

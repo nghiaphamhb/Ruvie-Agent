@@ -31,8 +31,15 @@ class CitationBuilder:
         end_offset: int,
         title: str,
         source_hash: str,
-        software: str,
-        software_version: str,
+        software: str | None,
+        software_version: str | None,
     ) -> Citation:
-        """Build a stable document:revision:chunk citation ID with original source metadata."""
-        return Citation(f"{document_id}:{revision_id}:{chunk_id}", document_id, revision_id, chunk_id, ordinal, start_offset, end_offset, title, source_hash, software, software_version)
+        """Build a stable document:revision:chunk citation ID with original source metadata.
+
+        Company documents have no software metadata; it becomes an empty string so the
+        citation keeps the string fields clients and stored chat history expect.
+        """
+        return Citation(
+            f"{document_id}:{revision_id}:{chunk_id}", document_id, revision_id, chunk_id, ordinal,
+            start_offset, end_offset, title, source_hash, software or "", software_version or "",
+        )

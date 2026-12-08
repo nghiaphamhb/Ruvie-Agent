@@ -1,5 +1,6 @@
 """End-to-end F005 coverage using disposable PostgreSQL and local fake providers."""
 
+import atexit
 import json
 import os
 from pathlib import Path
@@ -36,8 +37,8 @@ from ruvie.models import DocumentChunk, DocumentRevision, IngestionJob, Membersh
 from ruvie.services.documents.ingestion import DocumentIngestionWorker
 from ruvie.services.auth import hash_password
 from ruvie.models import OrganizationLlmSettings, OrganizationEmbeddingSettings
-from ruvie.services.llm_secrets import LlmSecretStore
-from ruvie.services.embedding import EmbeddingConnectionService
+from ruvie.services.ai.secrets import LlmSecretStore
+from ruvie.services.ai.embedding import EmbeddingConnectionService
 from cryptography.fernet import Fernet
 
 
@@ -46,6 +47,151 @@ POSTGRES_USER = "f005_test"
 POSTGRES_PASSWORD = "f005_test_only_password"
 TEST_PASSWORD = "f005-test-password"
 ORIGIN = "https://f005.test"
+MIGRATION_ENV = {
+    "EMBEDDING_MODEL_ID": "fake-embedding-model",
+    "EMBEDDING_DIMENSION": "1024",
+    "EMBEDDING_DISTANCE_METRIC": "cosine",
+}
+
+
+class _SharedPostgres:
+    """Hold the process-wide disposable container and its migrated template database."""
+
+    lock = threading.RLock()
+    docker = ""
+    container_id = ""
+    port = 0
+    template = ""
+
+
+def _admin_connection(port: int) -> psycopg.Connection:
+    """Open an autocommit connection to the maintenance database of the test container."""
+    return psycopg.connect(
+        host="127.0.0.1", port=port, dbname=POSTGRES_USER,
+        user=POSTGRES_USER, password=POSTGRES_PASSWORD, autocommit=True,
+    )
+
+
+def _remove_shared_postgres() -> None:
+    """Force-remove the shared container and forget its state.
+
+    Registered with ``atexit``; the container is disposable, so it is killed
+    without Docker's stop grace period.
+    """
+    with _SharedPostgres.lock:
+        if _SharedPostgres.container_id and _SharedPostgres.docker:
+            subprocess.run(
+                [_SharedPostgres.docker, "rm", "--force", _SharedPostgres.container_id],
+                capture_output=True, timeout=30,
+            )
+        _SharedPostgres.container_id = ""
+        _SharedPostgres.port = 0
+        _SharedPostgres.template = ""
+
+
+def shared_postgres() -> tuple[str, str, int]:
+    """Return the disposable pgvector container shared by this test process.
+
+    The container is started on first use and force-removed when the process
+    exits. Tests isolate themselves with one database each, never by container.
+
+    Returns:
+        The Docker executable, the container ID and the mapped host port.
+
+    Raises:
+        unittest.SkipTest: Docker is not installed.
+        RuntimeError: The container could not start or did not accept connections.
+    """
+    with _SharedPostgres.lock:
+        if _SharedPostgres.container_id:
+            return _SharedPostgres.docker, _SharedPostgres.container_id, _SharedPostgres.port
+        docker = shutil.which("docker")
+        if docker is None:
+            raise unittest.SkipTest("Docker is required for the disposable PostgreSQL E2E test")
+        name = f"ruvie-f005-007-{uuid4().hex[:10]}"
+        started = subprocess.run(
+            [docker, "run", "--detach", "--rm", "--name", name,
+             "--publish", "127.0.0.1::5432",
+             "--env", f"POSTGRES_USER={POSTGRES_USER}",
+             "--env", f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}",
+             "--env", f"POSTGRES_DB={POSTGRES_USER}", POSTGRES_IMAGE],
+            capture_output=True, text=True, timeout=90,
+        )
+        if started.returncode != 0:
+            raise RuntimeError(f"Could not start disposable pgvector container: {started.stderr.strip()}")
+        _SharedPostgres.docker = docker
+        _SharedPostgres.container_id = started.stdout.strip()
+        atexit.register(_remove_shared_postgres)
+        mapped = subprocess.run(
+            [docker, "port", _SharedPostgres.container_id, "5432/tcp"],
+            capture_output=True, text=True, check=True, timeout=10,
+        ).stdout.strip().splitlines()[0]
+        _SharedPostgres.port = int(mapped.rsplit(":", 1)[1])
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            try:
+                with _admin_connection(_SharedPostgres.port):
+                    return docker, _SharedPostgres.container_id, _SharedPostgres.port
+            except psycopg.OperationalError:
+                time.sleep(0.5)
+        _remove_shared_postgres()
+        raise RuntimeError("Disposable PostgreSQL did not become ready within 45 seconds")
+
+
+def _migrated_template(port: int) -> str:
+    """Return a template database migrated once from empty to Alembic head.
+
+    Connections to the template are disabled after migration so that
+    ``CREATE DATABASE ... TEMPLATE`` can always copy it.
+    """
+    with _SharedPostgres.lock:
+        if _SharedPostgres.template:
+            return _SharedPostgres.template
+        name = f"template_{uuid4().hex[:12]}"
+        with _admin_connection(port) as admin:
+            admin.execute(f'CREATE DATABASE "{name}"')
+        try:
+            url = (f"postgresql+psycopg://{POSTGRES_USER}:{POSTGRES_PASSWORD}"
+                   f"@127.0.0.1:{port}/{name}")
+            # Existing revision IDs exceed Alembic's default VARCHAR(32) bookkeeping column.
+            with psycopg.connect(
+                host="127.0.0.1", port=port, dbname=name,
+                user=POSTGRES_USER, password=POSTGRES_PASSWORD,
+            ) as connection:
+                connection.execute(
+                    "CREATE TABLE alembic_version (version_num VARCHAR(128) NOT NULL PRIMARY KEY)"
+                )
+            with patch.dict(os.environ, {**MIGRATION_ENV, "DATABASE_URL": url}):
+                command.upgrade(Config(str(BACKEND / "alembic.ini")), "head")
+            with _admin_connection(port) as admin:
+                admin.execute(f'ALTER DATABASE "{name}" WITH ALLOW_CONNECTIONS false')
+        except BaseException:
+            with _admin_connection(port) as admin:
+                admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+            raise
+        _SharedPostgres.template = name
+        return name
+
+
+def create_migrated_database(prefix: str = "e2e") -> str:
+    """Create an isolated database already at Alembic head in the shared container.
+
+    The schema is copied from a template migrated once per process, which is
+    equivalent to migrating an empty database but much faster. Tests that
+    exercise migrations still run Alembic against their own copy.
+
+    Args:
+        prefix: Leading part of the generated database name.
+
+    Returns:
+        The new database name; the caller drops it when the test ends.
+    """
+    _, _, port = shared_postgres()
+    template = _migrated_template(port)
+    name = f"{prefix}_{uuid4().hex[:12]}"
+    with _admin_connection(port) as admin:
+        admin.execute(f'CREATE DATABASE "{name}" TEMPLATE "{template}"')
+    return name
 
 
 class FakeProviderState:
@@ -123,83 +269,25 @@ class F005007EndToEndTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        docker = shutil.which("docker")
-        if docker is None:
-            raise unittest.SkipTest("Docker is required for the disposable PostgreSQL E2E test")
-        name = f"ruvie-f005-007-{uuid4().hex[:10]}"
-        started = subprocess.run(
-            [docker, "run", "--detach", "--rm", "--name", name,
-             "--publish", "127.0.0.1::5432",
-             "--env", f"POSTGRES_USER={POSTGRES_USER}",
-             "--env", f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}",
-             "--env", f"POSTGRES_DB={POSTGRES_USER}", POSTGRES_IMAGE],
-            capture_output=True, text=True, timeout=90,
-        )
-        if started.returncode != 0:
-            raise RuntimeError(f"Could not start disposable pgvector container: {started.stderr.strip()}")
-        cls.container_id = started.stdout.strip()
-        mapped = subprocess.run(
-            [docker, "port", cls.container_id, "5432/tcp"],
-            capture_output=True, text=True, check=True, timeout=10,
-        ).stdout.strip().splitlines()[0]
-        cls.postgres_port = int(mapped.rsplit(":", 1)[1])
-        cls.docker = docker
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline:
-            try:
-                with psycopg.connect(
-                    host="127.0.0.1", port=cls.postgres_port, dbname=POSTGRES_USER,
-                    user=POSTGRES_USER, password=POSTGRES_PASSWORD, connect_timeout=2,
-                ):
-                    return
-            except psycopg.OperationalError:
-                time.sleep(0.5)
-        cls._stop_container()
-        raise RuntimeError("Disposable PostgreSQL did not become ready within 45 seconds")
+        """Attach the class to the process-wide disposable PostgreSQL container."""
+        cls.docker, cls.container_id, cls.postgres_port = shared_postgres()
 
     @classmethod
     def tearDownClass(cls) -> None:
-        cls._stop_container()
+        """Keep the shared container for later classes; it is removed at process exit."""
 
     @classmethod
     def _stop_container(cls) -> None:
-        container_id = getattr(cls, "container_id", None)
-        docker = getattr(cls, "docker", shutil.which("docker"))
-        if container_id and docker:
-            subprocess.run([docker, "stop", container_id], capture_output=True, timeout=30)
-            cls.container_id = ""
+        """Force-remove the shared container now; the next use starts a new one."""
+        _remove_shared_postgres()
+        cls.container_id = ""
 
     def setUp(self) -> None:
-        self.database = f"e2e_{uuid4().hex[:12]}"
-        admin = psycopg.connect(
-            host="127.0.0.1", port=self.postgres_port, dbname=POSTGRES_USER,
-            user=POSTGRES_USER, password=POSTGRES_PASSWORD, autocommit=True,
-        )
-        with admin.cursor() as cursor:
-            cursor.execute(f'CREATE DATABASE "{self.database}"')
-        admin.close()
-
+        self.database = create_migrated_database("e2e")
         self.database_url = (
             f"postgresql+psycopg://{POSTGRES_USER}:{POSTGRES_PASSWORD}"
             f"@127.0.0.1:{self.postgres_port}/{self.database}"
         )
-        settings_env = {
-            "DATABASE_URL": self.database_url,
-            "EMBEDDING_MODEL_ID": "fake-embedding-model",
-            "EMBEDDING_DIMENSION": "1024",
-            "EMBEDDING_DISTANCE_METRIC": "cosine",
-        }
-        with patch.dict(os.environ, settings_env):
-            # Existing revision IDs exceed Alembic's default VARCHAR(32) bookkeeping column.
-            with psycopg.connect(
-                host="127.0.0.1", port=self.postgres_port, dbname=self.database,
-                user=POSTGRES_USER, password=POSTGRES_PASSWORD,
-            ) as connection:
-                connection.execute(
-                    "CREATE TABLE alembic_version (version_num VARCHAR(128) NOT NULL PRIMARY KEY)"
-                )
-            config = Config(str(BACKEND / "alembic.ini"))
-            command.upgrade(config, "head")
 
         self.provider_state = FakeProviderState()
         FakeProviderHandler.state = self.provider_state

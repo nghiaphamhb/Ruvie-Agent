@@ -1,18 +1,6 @@
 import { HistoryError } from './conversation-api.ts';
 import { message, type UiMessage } from '../../i18n/messages.ts';
-export type Citation = {
-  citation_id: string;
-  document_id: string;
-  revision_id: string;
-  chunk_id: string;
-  ordinal: number;
-  start_offset: number;
-  end_offset: number;
-  title: string;
-  source_hash: string;
-  software: string;
-  software_version: string;
-};
+import { isCitation, type Citation } from '../documents/citations/citation.ts';
 
 export const contextFlags = [
   'truncated',
@@ -64,23 +52,6 @@ export class ChatApiError extends Error {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function isCitation(value: unknown): value is Citation {
-  if (!isRecord(value)) return false;
-  return (
-    [
-      'citation_id',
-      'document_id',
-      'revision_id',
-      'chunk_id',
-      'title',
-      'source_hash',
-      'software',
-      'software_version',
-    ].every((field) => typeof value[field] === 'string') &&
-    ['ordinal', 'start_offset', 'end_offset'].every((field) => typeof value[field] === 'number')
-  );
 }
 
 function parseFrame(frame: string): ChatEvent | { type: 'error'; code: ChatErrorCode } {

@@ -309,9 +309,9 @@ try {
   await page.locator('#settings-tab-appearance').press('Home');
   await page.locator('#settings-tab-account').press('End');
   assert.equal(await page.locator('#settings-tab-account').getAttribute('aria-selected'), 'true');
-  // The workspace's existing mobile layout uses the user-controlled collapsed sidebar.
+  // Verify the desktop settings surface with the user-controlled collapsed sidebar.
   await page.locator('.sidebar-collapse').click();
-  await page.setViewportSize({ width: 360, height: 760 });
+  await page.setViewportSize({ width: 1024, height: 768 });
   await page.waitForFunction(() => {
     const input = document.querySelector('#change-current-password');
     return input && input.getBoundingClientRect().width >= 200;

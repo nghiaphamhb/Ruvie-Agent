@@ -1,10 +1,9 @@
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from ruvie.services.chat_context import ContextPolicy
+from ruvie.services.chat.context import ContextPolicy
 
 
 # Read the repository-root .env, independent of the current working directory.
@@ -61,35 +60,17 @@ class Settings:
     llm: LlmProviderSettings | None
     auth_allowed_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
     llm_allowed_local_origins: tuple[str, ...] = ()
-    llm_proxy_url: str | None = None
-    embedding_proxy_url: str | None = None
     llm_settings_encryption_key: str | None = field(default=None, repr=False)
 
     chat_context_policy: ContextPolicy = field(default_factory=ContextPolicy)
 
     def __post_init__(self) -> None:
-        """Accept only an explicit server-owned SOCKS5 endpoint, without API paths."""
+        """Validate the server-owned credential encryption key."""
         if self.llm_settings_encryption_key is not None:
-            from ruvie.services.llm_secrets import LlmSecretStore
+            from ruvie.services.ai.secrets import LlmSecretStore
 
             # Validate without retaining or logging the server secret in public metadata.
             LlmSecretStore(self.llm_settings_encryption_key)
-        for name, value in (("LLM_PROXY_URL", self.llm_proxy_url),
-                            ("EMBEDDING_PROXY_URL", self.embedding_proxy_url)):
-            if value is None:
-                continue
-            try:
-                parts = urlsplit(value)
-                valid = (
-                    parts.scheme == "socks5" and parts.hostname and parts.port
-                    and parts.path in ("", "/") and not parts.query and not parts.fragment
-                    and not any(char in value for char in ("@", "\\", "?", "#"))
-                )
-            except ValueError:
-                valid = False
-            if not valid:
-                # Never echo a misconfigured URL that might contain credentials.
-                raise RuntimeError(f"{name} must be socks5://host:port without credentials or an API path")
 
 
 def load_settings() -> Settings:
@@ -125,8 +106,6 @@ def load_settings() -> Settings:
         llm,
         origins,
         local_origins,
-        None,  # Legacy proxy variables are read by network_settings_cli only.
-        None,
         os.getenv("LLM_SETTINGS_ENCRYPTION_KEY", "").strip() or None,
         ContextPolicy(context_window=int(os.getenv('CHAT_CONTEXT_WINDOW', '8192')),
             answer_output_reserve=int(os.getenv('CHAT_CONTEXT_ANSWER_OUTPUT_RESERVE', '1536')),

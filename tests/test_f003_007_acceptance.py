@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "backend"))
-from ruvie.services.retrieval import AuthorizedScope, PgvectorChunkRepository
+from ruvie.services.documents.retrieval import AuthorizedScope, PgvectorChunkRepository
 from ruvie.models import AccessGrant, Base, Document, DocumentChunk, DocumentRevision, Membership, Project, RevisionIngestionState, Role, RoleCode, User
 
 
