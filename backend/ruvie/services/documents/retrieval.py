@@ -6,7 +6,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ruvie.models import Document, DocumentChunk, DocumentRevision, RevisionIngestionState
+from ruvie.models import Document, DocumentChunk, IngestionJob, IngestionJobState
 from ruvie.services.documents.citation import Citation, CitationBuilder
 from ruvie.services.documents.access import DocumentAccessService
 from ruvie.services.audit import DocumentRetrievalAuditWriter
@@ -41,11 +41,12 @@ class PgvectorChunkRepository:
         readable = DocumentAccessService.readable_documents_statement(
             self.session, scope.user_id
         ).with_only_columns(Document.id)
+        # Chunks of a document still being processed stay hidden until its job is ready.
         statement = select(DocumentChunk).join(
-            DocumentRevision, DocumentChunk.document_revision_id == DocumentRevision.id
+            IngestionJob, IngestionJob.document_id == DocumentChunk.document_id
         ).where(
             DocumentChunk.document_id.in_(readable),
-            DocumentRevision.ingestion_state == RevisionIngestionState.READY,
+            IngestionJob.state == IngestionJobState.READY,
         )
         if self.session.get_bind().dialect.name == "postgresql":
             statement = statement.order_by(DocumentChunk.embedding.cosine_distance(query_embedding))
@@ -85,15 +86,13 @@ class AuthorizedRetrievalService:
         return hits
 
     def _build_hit(self, chunk: DocumentChunk) -> RetrievalHit:
-        """Build a citation from the authorized chunk and its original document revision."""
+        """Build a citation from the authorized chunk and its document."""
         document = self.session.get(Document, chunk.document_id)
-        revision = self.session.get(DocumentRevision, chunk.document_revision_id)
-        if document is None or revision is None:
-            raise RuntimeError("retrieved chunk is missing its document revision")
+        if document is None:
+            raise RuntimeError("retrieved chunk is missing its document")
         citation = CitationBuilder.build(
-            document.id, revision.id, chunk.id, chunk.ordinal, chunk.start_offset,
-            chunk.end_offset, document.title, revision.content_hash, chunk.software,
-            chunk.software_version,
+            document.id, chunk.id, chunk.ordinal, chunk.start_offset, chunk.end_offset,
+            chunk.page_start, chunk.page_end, document.title, document.content_hash,
         )
         return RetrievalHit(chunk.id, chunk.document_id, chunk.text, citation)
 

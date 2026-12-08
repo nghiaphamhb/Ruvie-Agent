@@ -16,7 +16,7 @@ from sqlalchemy import select
 import uvicorn
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AccessGrant, AuditEvent, AuthSession, Membership, User
+from ruvie.models import AuditEvent, AuthSession, Membership, User
 
 PASSWORD = " provisioned-password-123 "
 PRIVATE_TEXT = "F012_PRIVATE_GUIDE"
@@ -43,9 +43,9 @@ class AccountsEndToEndTests(unittest.TestCase):
         uploaded = self.fixture._upload(self.csrf, "project-alpha", "Private guide", PRIVATE_TEXT.encode())
         self.assertEqual(uploaded.status_code, 202, uploaded.text)
         self.fixture._run_worker_once()
-        self.revision = uploaded.json()["revision_id"]
+        self.document = uploaded.json()["document_id"]
 
-    def test_created_roles_login_without_grants_or_private_passages_and_keep_actor_session(self):
+    def test_created_roles_login_with_current_document_access_and_keep_actor_session(self):
         """Create through HTTP, log in separately and check the real retrieval/chat boundary."""
         client = self.fixture.client
         original = client.get("/auth/session").json()
@@ -71,7 +71,6 @@ class AccountsEndToEndTests(unittest.TestCase):
                     self.assertEqual(db.query(AuthSession).count(), sessions_before + index)
                     self.assertEqual(db.query(AuthSession).filter_by(user_id=summary["id"]).count(), 0)
                     self.assertEqual(db.query(Membership).filter_by(user_id=summary["id"]).count(), 0)
-                    self.assertEqual(db.query(AccessGrant).filter_by(principal_id=summary["id"]).count(), 0)
                 recipient = TestClient(client.app, base_url=fixtures.ORIGIN)
                 self.addCleanup(recipient.close)
                 login = recipient.post("/auth/login", headers={"Origin": fixtures.ORIGIN}, json={"email": summary["email"], "password": PASSWORD})
@@ -79,17 +78,19 @@ class AccountsEndToEndTests(unittest.TestCase):
                 self.assertEqual(login.json()["user"]["system_role"], role)
                 headers = {"Origin": fixtures.ORIGIN, "X-CSRF-Token": login.json()["csrf_token"]}
                 self.assertEqual(recipient.get("/projects").json(), {"items": []})
-                self.assertEqual(recipient.get(f"/documents/revisions/{self.revision}/status").status_code, 404)
                 retrieved = recipient.post("/documents/retrieve", headers=headers, json={"query": PRIVATE_TEXT})
                 self.assertEqual(retrieved.status_code, 200, retrieved.text)
                 answer = recipient.post("/chat", headers=headers, json={"request_id": str(uuid4()), "message": PRIVATE_TEXT})
                 self.assertEqual(answer.status_code, 200, answer.text)
                 self.assertIn("event: completed", answer.text)
-                self.assertNotIn(self.revision, retrieved.text + answer.text)
-                self.assertNotIn(PRIVATE_TEXT, retrieved.text)
+                self.assertEqual(self.document in retrieved.text + answer.text, role == "admin")
+                self.assertEqual(PRIVATE_TEXT in retrieved.text, role == "admin")
                 messages = self.fixture.provider_state.chat_requests[-1][0]["messages"]
                 references = messages[-1]["content"].split("\n\nReferences:\n", 1)[1]
-                self.assertEqual(references, "(none)")
+                if role == "admin":
+                    self.assertIn(PRIVATE_TEXT, references)
+                else:
+                    self.assertEqual(references, "(none)")
                 self.assertEqual(client.get("/auth/session").json(), original)
                 forbidden = recipient.get("/admin/users?email=alpha@example.test")
                 self.assertEqual(forbidden.status_code, 403 if role == "user" else 200)
@@ -128,7 +129,7 @@ class AccountsEndToEndTests(unittest.TestCase):
                 time.sleep(0.05)
             self.assertTrue(server.started)
             env = {**os.environ, "RUVIE_E2E_BACKEND_URL": backend_url,
-                   "RUVIE_E2E_FRONTEND_PORT": str(frontend_port), "RUVIE_E2E_PRIVATE_REVISION": self.revision}
+                   "RUVIE_E2E_FRONTEND_PORT": str(frontend_port), "RUVIE_E2E_PRIVATE_DOCUMENT": self.document}
             result = subprocess.run([node, "tests/admin-e2e.mjs"], cwd=root / "frontend", env=env,
                                     capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -142,7 +143,6 @@ class AccountsEndToEndTests(unittest.TestCase):
                 manager = next(user for user in created if user.email == "manager@accounts.test")
                 for user in created:
                     self.assertEqual(db.query(Membership).filter_by(user_id=user.id).count(), 0)
-                    self.assertEqual(db.query(AccessGrant).filter_by(principal_id=user.id).count(), 0)
                     event = db.scalar(select(AuditEvent).where(AuditEvent.action == "account.create", AuditEvent.resource_id == user.id))
                     self.assertEqual(event.actor_user_id, manager.id if user.email.startswith("delegated-") else "alpha")
                     self.assertNotIn(PASSWORD, event.reason)

@@ -14,7 +14,7 @@ from sqlalchemy import select, text
 import uvicorn
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, Document, DocumentChunk, DocumentRevision
+from ruvie.models import AuditEvent, Document, DocumentChunk, IngestionJob
 
 
 class CompanyDocumentsEndToEndTests(unittest.TestCase):
@@ -93,8 +93,8 @@ class CompanyDocumentsEndToEndTests(unittest.TestCase):
         with self.factory() as db:
             documents = list(db.scalars(select(Document)))
             self.assertEqual([(d.scope, d.project_id) for d in documents], [("company", None)])
-            revision = db.scalar(select(DocumentRevision))
-            self.assertEqual((revision.ingestion_state.value, revision.uploaded_by_user_id), ("ready", "alpha"))
+            job = db.scalar(select(IngestionJob).where(IngestionJob.document_id == documents[0].id))
+            self.assertEqual((job.state.value, documents[0].uploaded_by_user_id), ("ready", "alpha"))
             self.assertTrue(db.scalar(select(DocumentChunk.id).where(DocumentChunk.document_id == documents[0].id)))
             audit = db.scalar(select(AuditEvent).where(AuditEvent.action == "document.upload"))
             self.assertEqual((audit.actor_user_id, audit.outcome, audit.project_id), ("alpha", "allow", None))

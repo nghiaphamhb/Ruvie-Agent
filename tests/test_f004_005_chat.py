@@ -18,10 +18,8 @@ from sqlalchemy.pool import StaticPool
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from ruvie.models import (
-    AccessGrant, AuditEvent, Base, Document, DocumentChunk, DocumentRevision, Membership,
-    Project, RevisionIngestionState, Role, RoleCode, User,
-)
+from ruvie.models import AuditEvent, Base, Membership, Project, User
+from document_fixtures import add_chunk, add_job, make_document
 
 
 class TrackedSession(Session):
@@ -108,33 +106,19 @@ class ChatTests(unittest.TestCase):
                 User(id="alpha", email="alpha@example.test", display_name="Alpha"),
                 User(id="beta", email="beta@example.test", display_name="Beta"),
                 User(id="outsider", email="outsider@example.test", display_name="Outsider"),
-                Role(id="role", code=RoleCode.BIM_CAD_SPECIALIST),
                 Project(id="project-alpha", code="alpha", name="Alpha"),
                 Project(id="project-beta", code="beta", name="Beta"),
             ))
             session.commit()
             for name in ("alpha", "beta"):
-                session.add(Membership(id=f"membership-{name}", user_id=name, project_id=f"project-{name}", role_id="role"))
-                session.add(Document(id=f"document-{name}", project_id=f"project-{name}", title=f"{name} guide", allowed_role_codes=[RoleCode.BIM_CAD_SPECIALIST.value]))
+                session.add(Membership(id=f"membership-{name}", user_id=name, project_id=f"project-{name}"))
+                session.add(make_document(f"document-{name}", f"project-{name}", f"{name} guide",
+                                          content_hash=name[0] * 64, size_bytes=20))
             session.commit()
             for name in ("alpha", "beta"):
-                session.add(DocumentRevision(
-                    id=f"revision-{name}", document_id=f"document-{name}", project_id=f"project-{name}",
-                    revision_number=1, content_hash=name[0] * 64, blob_uri="file:///private",
-                    mime_type="text/plain", size_bytes=20, software="Revit", software_version="2026",
-                    ingestion_state=RevisionIngestionState.READY, embedding_model_id="model",
-                    embedding_dimension=1024,
-                    embedding_distance_metric="cosine",
-                ))
-            session.commit()
-            for name in ("alpha", "beta"):
-                session.add(DocumentChunk(
-                    id=f"chunk-{name}", document_revision_id=f"revision-{name}",
-                    document_id=f"document-{name}", project_id=f"project-{name}", ordinal=0,
-                    text=f"{name}-private-text", content_hash=name[0] * 64,
-                    start_offset=0, end_offset=18, software="Revit", software_version="2026",
-                    embedding=[0.0] * 1024,
-                ))
+                add_job(session, f"document-{name}")
+                add_chunk(session, f"document-{name}", chunk_id=f"chunk-{name}",
+                          text=f"{name}-private-text", vector=[0.0] * 1024)
             session.commit()
 
     def _client(self, embedder=None, llm=None) -> TestClient:
@@ -193,7 +177,7 @@ class ChatTests(unittest.TestCase):
         events = parse_events(response)
         self.assertEqual([name for name, _ in events], ["delta", "citations", "completed"])
         self.assertEqual("".join(data["text"] for name, data in events if name == "delta"), "Install the plugin.")
-        self.assertEqual(events[1][1]["citations"][0]["citation_id"], "document-alpha:revision-alpha:chunk-alpha")
+        self.assertEqual(events[1][1]["citations"][0]["citation_id"], "document-alpha:chunk-alpha")
         self.assertEqual(events[1][1]["citations"][0]["source_hash"], "a" * 64)
         self.assertIn("alpha-private-text", str(llm.messages))
         self.assertNotIn("beta-private-text", str(llm.messages))
@@ -208,25 +192,24 @@ class ChatTests(unittest.TestCase):
         events = parse_events(response)
         self.assertEqual([name for name, _ in events], ["delta", "citations", "completed"])
         self.assertEqual(events[1][1]["citations"], [{
-            "citation_id": "document-beta:revision-beta:chunk-beta",
+            "citation_id": "document-beta:chunk-beta",
             "document_id": "document-beta",
-            "revision_id": "revision-beta",
             "chunk_id": "chunk-beta",
             "ordinal": 0,
             "start_offset": 0,
-            "end_offset": 18,
+            "end_offset": len("beta-private-text"),
+            "page_start": None,
+            "page_end": None,
             "title": "beta guide",
             "source_hash": "b" * 64,
-            "software": "Revit",
-            "software_version": "2026",
         }])
         self.assertIn("beta-private-text", str(llm.messages))
         self.assertNotIn("alpha-private-text", str(llm.messages))
         self.assertNotIn("alpha-private-text", response.text)
 
-    def test_direct_grant_allows_its_document_across_projects(self) -> None:
+    def test_joining_project_allows_its_documents(self) -> None:
         with Session(self.engine) as session:
-            session.add(AccessGrant(id="beta-to-alpha", resource_id="document-beta", principal_id="alpha"))
+            session.add(Membership(id="alpha-joins-beta", user_id="alpha", project_id="project-beta"))
             session.commit()
 
         llm = CapturingLlm(["Granted answer"])

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { i18n } from '../../i18n/index.ts';
-  import type { Citation } from '../documents/citations/citation.ts';
+  import { citationPages, type Citation } from '../documents/citations/citation.ts';
   import SourceDetails from '../documents/citations/SourceDetails.svelte';
   import SurfaceDialog from '../../shared/SurfaceDialog.svelte';
   let { citations }: { citations: Citation[] } = $props();
@@ -23,7 +23,9 @@
             onclick={() => {
               selected = citation;
             }}>{citation.title}</button
-          ><small>{citation.software} {citation.software_version}</small>
+          >{#if citationPages(citation) !== null}<small
+              >{$i18n.t('citations.page')} {citationPages(citation)}</small
+            >{/if}
         </div>
       </li>{/each}
   </ol>

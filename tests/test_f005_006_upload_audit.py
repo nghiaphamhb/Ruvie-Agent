@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from ruvie.config import EmbeddingProfile
-from ruvie.models import AuditEvent, Base, Document, DocumentRevision, IngestionJob, Membership, Project, Role, RoleCode, User
-from ruvie.services.documents.upload import DocumentUploadService, UploadAuthorizationError, UploadRequest
+from ruvie.models import AuditEvent, Base, Document, IngestionJob, Membership, Project, User
+from ruvie.services.documents.upload import DocumentUploadService, DocumentUploadRequest, UploadTarget
 from ruvie.adapters.blob_storage import LocalBlobStore
 
 
@@ -22,14 +22,13 @@ class F005006UploadAuditTests(unittest.TestCase):
         Base.metadata.create_all(self.engine)
         with Session(self.engine) as session:
             session.add_all((
-                User(id="member", email="member@example.test", display_name="Member"),
+                User(id="member", email="member@example.test", display_name="Admin", system_role="admin"),
                 User(id="outsider", email="outsider@example.test", display_name="Outsider"),
-                Role(id="role-bim", code=RoleCode.BIM_CAD_SPECIALIST),
                 Project(id="project-alpha", code="alpha", name="Alpha"),
                 Project(id="project-beta", code="beta", name="Beta"),
             ))
             session.commit()
-            session.add(Membership(id="membership-alpha", user_id="member", project_id="project-alpha", role_id="role-bim"))
+            session.add(Membership(id="membership-alpha", user_id="member", project_id="project-alpha"))
             session.commit()
         self.directory = TemporaryDirectory()
         self.blobs = LocalBlobStore(Path(self.directory.name))
@@ -40,33 +39,19 @@ class F005006UploadAuditTests(unittest.TestCase):
         self.engine.dispose()
 
     def upload(self, actor="member", project="project-alpha"):
-        return UploadRequest(actor, project, "Plan", "plan.txt", b"plan text", "text/plain", "Revit", "2026")
+        return DocumentUploadRequest(actor, UploadTarget.project(project), "audit-upload", "Plan", "plan.txt", b"plan text")
 
-    def test_member_upload_persists_allow_audit_with_document(self):
+    def test_admin_upload_persists_allow_audit_with_document(self):
         with Session(self.engine) as session:
-            result = DocumentUploadService(session, self.blobs, self.profile).create_revision(self.upload())
+            result = DocumentUploadService(session, self.blobs, self.profile).upload(self.upload())
             audit = session.scalar(select(AuditEvent).where(AuditEvent.action == "document.upload"))
 
             self.assertIsNotNone(session.get(Document, result.document_id))
-            self.assertIsNotNone(session.get(DocumentRevision, result.revision_id))
-            self.assertIsNotNone(session.scalar(select(IngestionJob).where(IngestionJob.document_revision_id == result.revision_id)))
+            self.assertIsNotNone(session.scalar(select(IngestionJob).where(IngestionJob.document_id == result.document_id)))
             self.assertEqual((audit.actor_user_id, audit.resource_type, audit.resource_id, audit.project_id),
                              ("member", "document", result.document_id, "project-alpha"))
-            self.assertEqual((audit.outcome, audit.reason), ("allow", "revision_created"))
+            self.assertEqual((audit.outcome, audit.reason), ("allow", "document_created"))
 
-    def test_denied_upload_persists_deny_audit_without_creating_upload_data(self):
-        with Session(self.engine) as session:
-            with self.assertRaises(UploadAuthorizationError):
-                DocumentUploadService(session, self.blobs, self.profile).create_revision(self.upload("outsider", "project-beta"))
-            audit = session.scalar(select(AuditEvent).where(AuditEvent.action == "document.upload"))
-
-            self.assertEqual((audit.actor_user_id, audit.resource_type, audit.resource_id, audit.project_id),
-                             ("outsider", "project", "project-beta", "project-beta"))
-            self.assertEqual((audit.outcome, audit.reason), ("deny", "project_membership_required"))
-            self.assertEqual(session.scalar(select(Document.id)), None)
-            self.assertEqual(session.scalar(select(DocumentRevision.id)), None)
-            self.assertEqual(session.scalar(select(IngestionJob.id)), None)
-        self.assertEqual(list(Path(self.directory.name).rglob("*.*")), [])
 
     def test_database_failure_after_blob_write_rolls_back_and_removes_blob(self):
         def fail_once(session):
@@ -76,11 +61,10 @@ class F005006UploadAuditTests(unittest.TestCase):
         event.listen(Session, "before_commit", fail_once)
         with Session(self.engine) as session:
             with self.assertRaisesRegex(RuntimeError, "simulated commit failure"):
-                DocumentUploadService(session, self.blobs, self.profile).create_revision(self.upload())
+                DocumentUploadService(session, self.blobs, self.profile).upload(self.upload())
 
         with Session(self.engine) as session:
             self.assertEqual(session.scalar(select(Document.id)), None)
-            self.assertEqual(session.scalar(select(DocumentRevision.id)), None)
             self.assertEqual(session.scalar(select(IngestionJob.id)), None)
             self.assertEqual(session.scalar(select(AuditEvent.id)), None)
         self.assertEqual([path for path in Path(self.directory.name).rglob("*") if path.is_file()], [])

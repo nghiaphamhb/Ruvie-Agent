@@ -13,7 +13,7 @@ import uvicorn
 from sqlalchemy import select
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AccessGrant, AuditEvent, AuthSession, Membership, User
+from ruvie.models import AuditEvent, AuthSession, Membership, User
 from ruvie.services.auth import hash_password, verify_password
 
 CURRENT = " current-password-123 "
@@ -74,7 +74,7 @@ class PasswordChangeEndToEndTests(unittest.TestCase):
             actor_identity = (actor.email, actor.display_name, actor.is_active, actor.created_at)
             other_hash = db.get(User, "password-other").password_hash
             memberships = list(db.execute(select(Membership.__table__)))
-            grants = list(db.execute(select(AccessGrant.__table__)))
+
         with socket.socket() as reserved:
             reserved.bind(("127.0.0.1", 0))
             frontend_port = reserved.getsockname()[1]
@@ -120,7 +120,6 @@ class PasswordChangeEndToEndTests(unittest.TestCase):
                 self.assertEqual((actor.email, actor.display_name, actor.is_active, actor.created_at), actor_identity)
                 self.assertEqual(other.password_hash, other_hash)
                 self.assertEqual(list(db.execute(select(Membership.__table__))), memberships)
-                self.assertEqual(list(db.execute(select(AccessGrant.__table__))), grants)
                 self.assertEqual(db.query(AuthSession).filter_by(user_id=actor.id).count(), 2)
                 self.assertEqual(db.query(AuthSession).filter_by(user_id=other.id).count(), 1)
                 events = list(db.scalars(select(AuditEvent).where(

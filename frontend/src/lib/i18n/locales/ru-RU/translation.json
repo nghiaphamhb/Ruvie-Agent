@@ -93,7 +93,7 @@
   "upload.errors.notFound": "Доступный проект или документ не найден.",
   "citations.citation": "Цитата",
   "citations.document": "Документ",
-  "citations.revision": "Редакция",
+  "citations.page": "Страница",
   "citations.chunk": "Фрагмент",
   "citations.offset": "Позиция",
   "citations.hash": "Хеш источника",

@@ -231,10 +231,9 @@ try {
     const page = await login(email, secret);
     const identity = await session(page);
     assert.equal(identity.user.system_role, role);
-    const isolation = await page.evaluate(async (revision) => {
+    const isolation = await page.evaluate(async () => {
       const identity = await (await fetch('/auth/session')).json();
       const projects = await (await fetch('/projects')).json();
-      const status = await fetch('/documents/revisions/' + revision + '/status');
       const retrieval = await fetch('/documents/retrieve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': identity.csrf_token },
@@ -248,17 +247,18 @@ try {
       const lookup = await fetch('/admin/users?email=alpha%40example.test');
       return {
         projects,
-        status: status.status,
         retrieved: await retrieval.text(),
         answer: await answer.text(),
         lookup: lookup.status,
       };
-    }, process.env.RUVIE_E2E_PRIVATE_REVISION);
+    });
     assert.deepEqual(isolation.projects, { items: [] });
-    assert.equal(isolation.status, 404);
     assert.equal(isolation.lookup, role === 'user' ? 403 : 200);
-    assert.equal(isolation.retrieved.includes('F012_PRIVATE_GUIDE'), false);
-    assert.equal(isolation.answer.includes(process.env.RUVIE_E2E_PRIVATE_REVISION), false);
+    assert.equal(isolation.retrieved.includes('F012_PRIVATE_GUIDE'), role === 'admin');
+    assert.equal(
+      isolation.answer.includes(process.env.RUVIE_E2E_PRIVATE_DOCUMENT),
+      role === 'admin',
+    );
     assert.match(isolation.answer, /event: completed/);
     checks++;
     await page.goto(origin + '/?view=admin-users');

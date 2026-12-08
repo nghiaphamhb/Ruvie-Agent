@@ -1,4 +1,8 @@
-"""Verify BE022-001: company document scope schema and migration 0018."""
+"""Verify BE022-001: company document scope schema and migration 0018.
+
+Since BE023 the file columns live on ``documents``; the helpers insert rows at the
+head schema, and only the 0018 downgrade guard test writes a 0019-schema revision.
+"""
 import os
 import subprocess
 import sys
@@ -19,34 +23,44 @@ PREVIOUS_REVISION = "0017_chat_context"
 EMBEDDING = "[" + ",".join(["0.1"] * 1024) + "]"
 
 
-def insert_document(db, document_id, scope="project", project_id="project-alpha"):
+def insert_document(db, document_id, scope="project", project_id="project-alpha", *,
+                    uploader="alpha", upload_request_id=None):
+    """Insert a complete document row with raw SQL at the head schema."""
     db.execute(text(
-        "INSERT INTO documents (id, scope, project_id, title, allowed_role_codes) "
-        "VALUES (:id, :scope, :project_id, 'Guide', '[]')"
-    ), {"id": document_id, "scope": scope, "project_id": project_id})
+        "INSERT INTO documents (id, scope, project_id, title, original_filename, mime_type, size_bytes, "
+        "content_hash, blob_uri, uploaded_by_user_id, upload_request_id, embedding_model_id) "
+        "VALUES (:id, :scope, :project_id, 'Guide', 'guide.pdf', 'application/pdf', 10, :hash, "
+        "'blob://private', :uploader, :request_id, 'model')"
+    ), {"id": document_id, "scope": scope, "project_id": project_id, "hash": "a" * 64,
+        "uploader": uploader, "request_id": upload_request_id})
 
 
-def insert_revision(db, revision_id, document_id, project_id=None, software=None,
-                    upload_request_id=None, uploader="alpha", number=1):
+def insert_job(db, document_id, state="ready", error_code=None):
+    """Insert the ingestion job of one document."""
+    db.execute(text(
+        "INSERT INTO ingestion_jobs (id, document_id, state, error_code) "
+        "VALUES (:id, :document_id, :state, :error)"
+    ), {"id": f"job-{document_id}", "document_id": document_id, "state": state, "error": error_code})
+
+
+def insert_chunk(db, chunk_id, document_id, ordinal=0):
+    """Insert one text chunk of a document."""
+    db.execute(text(
+        "INSERT INTO document_chunks (id, document_id, ordinal, text, start_offset, end_offset, embedding) "
+        "VALUES (:id, :document_id, :ordinal, 'text', 0, 4, CAST(:embedding AS vector))"
+    ), {"id": chunk_id, "document_id": document_id, "ordinal": ordinal, "embedding": EMBEDDING})
+
+
+def insert_revision_0019(db, revision_id, document_id, project_id=None, software=None):
+    """Insert a revision while the database is at 0019, before revisions were removed."""
     db.execute(text(
         "INSERT INTO document_revisions (id, document_id, project_id, uploaded_by_user_id, "
-        "revision_number, content_hash, blob_uri, original_filename, upload_request_id, "
+        "revision_number, content_hash, blob_uri, original_filename, "
         "mime_type, size_bytes, software, software_version, embedding_model_id, embedding_dimension) "
-        "VALUES (:id, :document_id, :project_id, :uploader, :number, :hash, 'blob://private', "
-        "'guide.pdf', :request_id, 'application/pdf', 10, :software, :software, 'model', 1024)"
+        "VALUES (:id, :document_id, :project_id, 'alpha', 1, :hash, 'blob://private', "
+        "'guide.pdf', 'application/pdf', 10, :software, :software, 'model', 1024)"
     ), {"id": revision_id, "document_id": document_id, "project_id": project_id,
-        "uploader": uploader, "number": number, "hash": "a" * 64,
-        "request_id": upload_request_id, "software": software})
-
-
-def insert_chunk(db, chunk_id, revision_id, document_id, project_id=None, software=None):
-    db.execute(text(
-        "INSERT INTO document_chunks (id, document_revision_id, document_id, project_id, ordinal, "
-        "text, content_hash, start_offset, end_offset, software, software_version, embedding) "
-        "VALUES (:id, :revision_id, :document_id, :project_id, 0, 'text', :hash, 0, 4, "
-        ":software, :software, CAST(:embedding AS vector))"
-    ), {"id": chunk_id, "revision_id": revision_id, "document_id": document_id,
-        "project_id": project_id, "hash": "b" * 64, "software": software, "embedding": EMBEDDING})
+        "hash": "a" * 64, "software": software})
 
 
 class CompanyScopeMigrationSqlTests(unittest.TestCase):
@@ -85,31 +99,26 @@ class CompanyScopeModelTests(unittest.TestCase):
 
     def test_model_metadata_matches_migration(self):
         documents = Base.metadata.tables["documents"]
-        revisions = Base.metadata.tables["document_revisions"]
         chunks = Base.metadata.tables["document_chunks"]
         self.assertNotIn("updated_at", documents.c)
         self.assertFalse(documents.c.scope.nullable)
         self.assertTrue(documents.c.project_id.nullable)
-        for table in (revisions, chunks):
-            for column in ("project_id", "software", "software_version"):
-                self.assertTrue(table.c[column].nullable, f"{table.name}.{column}")
-        self.assertIn("original_filename", revisions.c)
-        self.assertIn("upload_request_id", revisions.c)
+        self.assertIn("original_filename", documents.c)
+        self.assertIn("upload_request_id", documents.c)
+        for column in ("project_id", "software", "software_version", "document_revision_id"):
+            self.assertNotIn(column, chunks.c)
         foreign_keys = {key.name: [element.parent.name for element in key.elements]
-                        for table in (revisions, chunks) for key in table.foreign_key_constraints
-                        if key.name}
-        self.assertEqual(foreign_keys["fk_document_revisions_document_id"], ["document_id"])
-        self.assertEqual(foreign_keys["fk_document_chunks_revision_document"],
-                         ["document_revision_id", "document_id"])
+                        for key in chunks.foreign_key_constraints if key.name}
+        self.assertEqual(foreign_keys["fk_document_chunks_document_id"], ["document_id"])
 
     def test_sqlite_rejects_company_document_with_project(self):
         Base.metadata.create_all(self.engine)
         with self.engine.begin() as connection:
             connection.execute(text("INSERT INTO projects (id, code, name) VALUES ('p', 'p', 'P')"))
-        with self.assertRaises(IntegrityError), self.engine.begin() as connection:
+        with self.assertRaisesRegex(IntegrityError, "ck_documents_scope_project"), self.engine.begin() as connection:
             connection.execute(text(
-                "INSERT INTO documents (id, scope, project_id, title, document_type, status, "
-                "allowed_role_codes) VALUES ('d', 'company', 'p', 'T', 'document', 'active', '[]')"
+                "INSERT INTO documents (id, scope, project_id, title, mime_type, size_bytes, content_hash, "
+                "blob_uri, embedding_model_id) VALUES ('d', 'company', 'p', 'T', 'text/plain', 1, 'h', 'b', 'm')"
             ))
 
 
@@ -144,46 +153,45 @@ class CompanyScopePostgresTests(unittest.TestCase):
     def test_existing_style_project_document_defaults_to_project_scope(self):
         with self.factory() as db:
             db.execute(text(
-                "INSERT INTO documents (id, project_id, title, allowed_role_codes) "
-                "VALUES ('legacy', 'project-alpha', 'Guide', '[]')"
+                "INSERT INTO documents (id, project_id, title, mime_type, size_bytes, content_hash, "
+                "blob_uri, embedding_model_id) "
+                "VALUES ('legacy', 'project-alpha', 'Guide', 'text/plain', 1, 'h', 'b', 'm')"
             ))
             db.commit()
             self.assertEqual(db.scalar(text("SELECT scope FROM documents WHERE id = 'legacy'")), "project")
 
-    def test_company_document_revision_and_chunk_store_without_project(self):
+    def test_company_document_and_chunk_store_without_project(self):
         with self.factory() as db:
-            insert_document(db, "company-doc", "company", None)
-            insert_revision(db, "company-rev", "company-doc", upload_request_id="req-1")
-            insert_chunk(db, "company-chunk", "company-rev", "company-doc")
+            insert_document(db, "company-doc", "company", None, upload_request_id="req-1")
+            insert_chunk(db, "company-chunk", "company-doc")
             db.commit()
             row = db.execute(text(
-                "SELECT original_filename, upload_request_id, project_id, software "
-                "FROM document_revisions WHERE id = 'company-rev'"
+                "SELECT original_filename, upload_request_id, project_id "
+                "FROM documents WHERE id = 'company-doc'"
             )).one()
-            self.assertEqual(tuple(row), ("guide.pdf", "req-1", None, None))
+            self.assertEqual(tuple(row), ("guide.pdf", "req-1", None))
 
     def test_upload_request_id_is_unique_per_uploader(self):
         with self.factory() as db:
-            insert_document(db, "company-doc", "company", None)
-            insert_document(db, "company-doc-2", "company", None)
-            insert_revision(db, "rev-1", "company-doc", upload_request_id="req-1")
-            insert_revision(db, "rev-beta", "company-doc-2", upload_request_id="req-1", uploader="beta")
+            insert_document(db, "company-doc", "company", None, upload_request_id="req-1")
+            insert_document(db, "company-doc-2", "company", None, upload_request_id="req-1", uploader="beta")
             db.commit()
-        self.assert_rejected(lambda db: insert_revision(
-            db, "rev-2", "company-doc-2", upload_request_id="req-1", number=2))
+        self.assert_rejected(lambda db: insert_document(
+            db, "company-doc-3", "company", None, upload_request_id="req-1"))
 
     def test_foreign_keys_are_checked_for_company_rows(self):
         with self.factory() as db:
             insert_document(db, "doc-a", "company", None)
-            insert_document(db, "doc-b", "company", None)
-            insert_revision(db, "rev-a", "doc-a")
+            insert_job(db, "doc-a")
+            insert_chunk(db, "chunk-a", "doc-a")
             db.commit()
-        self.assert_rejected(lambda db: insert_revision(db, "rev-orphan", "missing-doc"))
-        self.assert_rejected(lambda db: insert_chunk(db, "chunk-mismatch", "rev-a", "doc-b"))
+        self.assert_rejected(lambda db: insert_chunk(db, "chunk-orphan", "missing-doc"))
+        self.assert_rejected(lambda db: insert_job(db, "missing-doc"))
         with self.factory() as db:
             db.execute(text("DELETE FROM documents WHERE id = 'doc-a'"))
             db.commit()
-            self.assertIsNone(db.scalar(text("SELECT id FROM document_revisions WHERE id = 'rev-a'")))
+            self.assertIsNone(db.scalar(text("SELECT id FROM document_chunks WHERE id = 'chunk-a'")))
+            self.assertIsNone(db.scalar(text("SELECT id FROM ingestion_jobs WHERE document_id = 'doc-a'")))
 
     def test_documents_updated_at_is_removed(self):
         columns = {column["name"] for column in inspect(self.engine).get_columns("documents")}
@@ -194,8 +202,8 @@ class CompanyScopePostgresTests(unittest.TestCase):
         config = Config(str(ROOT / "backend/alembic.ini"))
         with self.factory() as db:
             insert_document(db, "project-doc", "project", "project-alpha")
-            insert_revision(db, "project-rev", "project-doc", "project-alpha", "Revit")
-            insert_chunk(db, "project-chunk", "project-rev", "project-doc", "project-alpha", "Revit")
+            insert_job(db, "project-doc")
+            insert_chunk(db, "project-chunk", "project-doc")
             insert_document(db, "company-doc", "company", None)
             db.commit()
         with patch.dict(os.environ, {"DATABASE_URL": self.fixture.database_url}):
@@ -218,14 +226,19 @@ class CompanyScopePostgresTests(unittest.TestCase):
                 "SELECT scope FROM documents WHERE id = 'project-doc'")), "project")
             self.assertEqual(db.scalar(text(
                 "SELECT document_id FROM document_chunks WHERE id = 'project-chunk'")), "project-doc")
+            self.assertEqual(db.scalar(text(
+                "SELECT state::text FROM ingestion_jobs WHERE document_id = 'project-doc'")), "ready")
 
     def test_downgrade_refuses_rows_without_software(self):
         config = Config(str(ROOT / "backend/alembic.ini"))
-        with self.factory() as db:
-            insert_document(db, "project-doc", "project", "project-alpha")
-            insert_revision(db, "project-rev", "project-doc", "project-alpha", None)
-            db.commit()
         with patch.dict(os.environ, {"DATABASE_URL": self.fixture.database_url}):
+            # BE023 removed software metadata; seed a 0019 revision without it.
+            command.downgrade(config, "0019_document_access_simplify")
+            with self.factory() as db:
+                db.execute(text("INSERT INTO documents (id, scope, project_id, title) "
+                                "VALUES ('project-doc', 'project', 'project-alpha', 'Guide')"))
+                insert_revision_0019(db, "project-rev", "project-doc", "project-alpha", None)
+                db.commit()
             with self.assertRaisesRegex(DBAPIError, "software metadata"):
                 command.downgrade(config, PREVIOUS_REVISION)
 

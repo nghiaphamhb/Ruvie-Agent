@@ -10,17 +10,8 @@ from sqlalchemy.orm import Session
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from ruvie.models import (
-    AccessGrant,
-    AuditEvent,
-    Base,
-    Document,
-    Membership,
-    Project,
-    Role,
-    RoleCode,
-    User,
-)
+from ruvie.models import AuditEvent, Base, Membership, Project, User
+from document_fixtures import make_document
 
 
 class DomainSchemaTests(unittest.TestCase):
@@ -35,34 +26,14 @@ class DomainSchemaTests(unittest.TestCase):
     def test_domain_schema_enforces_identity_membership_and_document_scope(self) -> None:
         with Session(self.engine) as session:
             user = User(id="user-1", email="member@example.com", display_name="Member")
-            role = Role(id="role-1", code=RoleCode.BIM_CAD_SPECIALIST)
             project = Project(id="project-1", code="alpha", name="Project Alpha")
-            session.add_all((user, role, project))
+            session.add_all((user, project))
             session.commit()
 
-            session.add(Membership(id="membership-1", user_id=user.id, project_id=project.id, role_id=role.id))
-            session.add(
-                Document(
-                    id="document-1",
-                    project_id=project.id,
-                    title="Alpha guide",
-                    document_type="guide",
-                    status="active",
-                    allowed_role_codes=[RoleCode.BIM_CAD_SPECIALIST.value],
-                )
-            )
+            session.add(Membership(id="membership-1", user_id=user.id, project_id=project.id))
+            session.add(make_document("document-1", project.id, "Alpha guide"))
             session.commit()
 
-            session.add(
-                AccessGrant(
-                    id="grant-1",
-                    resource_type="document",
-                    resource_id="document-1",
-                    principal_type="user",
-                    principal_id=user.id,
-                    permission="read",
-                )
-            )
             session.add(
                 AuditEvent(
                     id="audit-1",
@@ -82,37 +53,26 @@ class DomainSchemaTests(unittest.TestCase):
                 session.commit()
             session.rollback()
 
-            session.add(Membership(id="membership-2", user_id=user.id, project_id=project.id, role_id=role.id))
+            session.add(Membership(id="membership-2", user_id=user.id, project_id=project.id))
             with self.assertRaises(IntegrityError):
                 session.commit()
             session.rollback()
 
-            session.add(Document(id="document-2", project_id="missing", title="Orphan"))
+            session.add(make_document("document-2", "missing", "Orphan"))
             with self.assertRaises(IntegrityError):
                 session.commit()
 
-    def test_role_code_rejects_values_outside_the_domain_vocabulary(self) -> None:
+    def test_system_role_rejects_unknown_values(self) -> None:
         with Session(self.engine) as session:
-            session.add(Role(id="role-invalid", code="ADMIN"))
-
+            session.add(User(id="invalid", email="invalid@example.test", display_name="Invalid", system_role="superadmin"))
             with self.assertRaises(IntegrityError):
                 session.commit()
 
-    def test_access_grant_must_reference_an_existing_document(self) -> None:
+    def test_membership_must_reference_an_existing_project(self) -> None:
         with Session(self.engine) as session:
             session.add(User(id="user-1", email="member@example.com", display_name="Member"))
             session.commit()
-            session.add(
-                AccessGrant(
-                    id="grant-orphan",
-                    resource_type="document",
-                    resource_id="missing-document",
-                    principal_type="user",
-                    principal_id="user-1",
-                    permission="read",
-                )
-            )
-
+            session.add(Membership(id="orphan", user_id="user-1", project_id="missing"))
             with self.assertRaises(IntegrityError):
                 session.commit()
 

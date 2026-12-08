@@ -26,15 +26,14 @@ const models = {
 const citation = {
   citation_id: 'd:r:c',
   document_id: 'd',
-  revision_id: 'r',
   chunk_id: 'c',
   ordinal: 0,
   start_offset: 0,
   end_offset: 12,
   title: 'Original title <b>text</b>',
   source_hash: 'abc123',
-  software: 'Revit',
-  software_version: '2026',
+  page_start: null,
+  page_end: null,
 };
 async function fixture(browser, origin, options = {}) {
   const context = await browser.newContext({

@@ -79,7 +79,6 @@ class ChatAttemptSource(Base):
     attempt_id: Mapped[str] = mapped_column(ForeignKey('chat_generation_attempts.id', ondelete='CASCADE'), primary_key=True)
     ordinal: Mapped[int] = mapped_column(Integer, primary_key=True)
     document_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    revision_id: Mapped[str] = mapped_column(String(36), nullable=False)
     chunk_id: Mapped[str] = mapped_column(String(36), nullable=False)
     citation: Mapped[dict] = mapped_column(JSON, nullable=False)
 
@@ -89,7 +88,6 @@ class ChatAttemptContextSource(Base):
     __tablename__ = 'chat_attempt_context_sources'
     attempt_id: Mapped[str] = mapped_column(ForeignKey('chat_generation_attempts.id', ondelete='CASCADE'), primary_key=True)
     document_id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    revision_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     chunk_id: Mapped[str] = mapped_column(String(36), primary_key=True)
 
 
@@ -131,5 +129,4 @@ class ChatContextCheckpointSource(Base):
     __tablename__ = 'chat_context_checkpoint_sources'
     checkpoint_id: Mapped[str] = mapped_column(ForeignKey('chat_context_checkpoints.id', ondelete='CASCADE'), primary_key=True)
     document_id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    revision_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     chunk_id: Mapped[str] = mapped_column(String(36), primary_key=True)

@@ -12,7 +12,7 @@ ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 @dataclass(frozen=True)
 class EmbeddingProfile:
-    """Server-side vector-space configuration stored with indexed revisions."""
+    """Server-side vector-space configuration stored with indexed documents."""
 
     model_id: str
     dimension: int

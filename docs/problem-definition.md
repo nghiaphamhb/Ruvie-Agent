@@ -76,7 +76,7 @@ Người dùng trực tiếp là nhân viên cần hỗ trợ khi sử dụng ph
 | IT Support | Tra cứu hướng dẫn chẩn đoán, lịch sử sự cố và thông tin để xử lý hoặc chuyển cấp | Checklist, bằng chứng, các bước đã thử và tóm tắt sự cố |
 | Quản trị viên hệ thống, dự kiến | Quản lý thiết lập dùng chung và chính sách vận hành | Cấu hình có kiểm tra quyền và kết quả áp dụng rõ ràng |
 
-Đây là mô tả nhu cầu. Vai trò không mặc nhiên cho phép đọc mọi tài liệu hoặc dùng mọi công cụ. Quyền cụ thể phải được xác định trên backend. Mã hiện tại có ba vai trò project: `BIM_CAD_SPECIALIST`, `DEVELOPER`, `IT_SUPPORT`; cơ chế quản trị settings còn cần thiết kế.
+Đây là mô tả nhu cầu. Vai trò không mặc nhiên cho phép đọc mọi tài liệu hoặc dùng mọi công cụ. Quyền cụ thể phải được xác định trên backend. Mã hiện tại không gán vai trò trong project; chỉ có vai trò hệ thống `user`/`admin`. Cơ chế quản trị settings còn cần thiết kế.
 
 ## 4. Phân biệt quyền truy cập và cá nhân hóa
 
@@ -89,7 +89,7 @@ Ví dụ, hai người cùng được phép đọc một hướng dẫn sửa l�
 - Chuyên viên BIM/CAD nhận các bước thao tác và cách nhận biết kết quả.
 - IT Support có thể nhận thêm hướng chẩn đoán và dữ liệu cần thu thập, nếu các dữ liệu đó cũng nằm trong quyền của họ.
 
-Nếu một tài liệu chỉ dành cho lập trình viên, nhu cầu chẩn đoán của người dùng khác không tạo thêm quyền đọc tài liệu đó. Việc là thành viên của project cũng chưa đủ: vai trò phải thuộc tập được phép của tài liệu, hoặc người dùng phải có quyền đọc trực tiếp còn hiệu lực.
+Nếu một tài liệu chỉ dành cho lập trình viên, nhu cầu chẩn đoán của người dùng khác không tạo thêm quyền đọc tài liệu đó. Mã hiện tại cho mọi thành viên đang hoạt động của project đọc tài liệu project đó; không có quyền đọc trực tiếp theo từng tài liệu. Nếu cần giới hạn theo vai trò, phải thiết kế lại trên backend.
 
 Backend phải lọc quyền trước khi chọn các đoạn kết quả, xây dựng ngữ cảnh cho LLM hoặc trả nội dung cho trình duyệt. Không giao quyết định quyền cho LLM hoặc tin phạm vi quyền do client tự khai.
 
@@ -100,11 +100,11 @@ Ruvie Agent hiện có một nền tảng tra cứu và hỏi đáp tài liệu 
 | Khả năng | Hiện trạng |
 | --- | --- |
 | Xác thực | Đăng nhập bằng tài khoản được cấp, cookie session và danh tính được backend xác minh; chưa có đăng ký công khai |
-| Project và quyền tài liệu | Liệt kê project theo membership; đọc tài liệu theo membership/vai trò hoặc quyền đọc trực tiếp còn hạn |
-| Tiếp nhận tài liệu | Upload PDF hoặc văn bản UTF-8, tối đa 25 MiB, có metadata phần mềm và phiên bản |
+| Project và quyền tài liệu | Liệt kê project theo membership; tài liệu kho công ty cho mọi user đang hoạt động, tài liệu project cho thành viên đang hoạt động, admin đang hoạt động đọc mọi tài liệu |
+| Tiếp nhận tài liệu | Admin upload PDF hoặc văn bản UTF-8, tối đa 25 MiB; mỗi lần upload là một tài liệu mới, nội dung không sửa |
 | Lưu trữ | File gốc nằm trong LocalBlobStore riêng tư; dữ liệu ứng dụng và vector nằm trong PostgreSQL với pgvector |
-| Ingestion | Worker riêng đọc file, trích xuất văn bản, chia đoạn, tạo embedding và đánh dấu revision READY sau khi xử lý thành công |
-| Retrieval | Lọc tài liệu được đọc và revision READY trong SQL trước khi chọn kết quả theo độ tương đồng vector |
+| Ingestion | Worker riêng đọc file, trích xuất văn bản, chia đoạn, tạo embedding và đánh dấu job `ready` sau khi xử lý thành công; PDF ghi số trang cho từng đoạn |
+| Retrieval | Lọc tài liệu được đọc và có job `ready` trong SQL trước khi chọn kết quả theo độ tương đồng vector |
 | Chat | Gửi ngữ cảnh đã được cấp quyền tới LLM, nhận câu trả lời qua stream và trả citation khi có kết quả tài liệu |
 | Kết nối LLM | Lưu URL/key/model theo tài khoản trên backend; có cấu hình server dự phòng và SOCKS5 tùy chọn |
 | Ngôn ngữ giao diện | Tiếng Việt, tiếng Anh, tiếng Nga; lưu lựa chọn thủ công trên trình duyệt |
@@ -112,18 +112,18 @@ Ruvie Agent hiện có một nền tảng tra cứu và hỏi đáp tài liệu 
 
 Luồng tiếp nhận tài liệu hiện tại gồm hai giai đoạn:
 
-1. Upload service kiểm tra request/quyền, lưu file gốc và tạo document, revision pending cùng ingestion job.
+1. Upload service kiểm tra request/quyền, lưu file gốc và tạo document cùng ingestion job `pending`.
 2. Worker nhận job, đọc file đã lưu, tạo các đoạn và embedding, lưu vào PostgreSQL rồi đánh dấu hoàn tất.
 
-pgvector là phần mở rộng của PostgreSQL. Vector embedding không nằm trong một database riêng. Chỉ revision READY mới được dùng để truy xuất nội dung cho RAG.
+pgvector là phần mở rộng của PostgreSQL. Vector embedding không nằm trong một database riêng. Chỉ tài liệu có job `ready` mới được dùng để truy xuất nội dung cho RAG. Người có quyền đọc có thể xem/tải file gốc qua route có kiểm quyền.
 
 Các giới hạn hiện tại cần ghi rõ:
 
-- Metadata phần mềm/phiên bản đã được lưu, nhưng chưa có cá nhân hóa hoặc xếp hạng chuyên biệt theo role/project/software/plugin version.
+- Tài liệu không lưu metadata phần mềm/phiên bản; chưa có cá nhân hóa hoặc xếp hạng chuyên biệt theo role/project/software/plugin version.
 - Chat xử lý từng câu hỏi độc lập; lịch sử hiện giữ trong trang, chưa có hội thoại lưu bền vững theo tài khoản.
 - Khi không có đoạn tài liệu phù hợp, mã hiện tại cho phép trả lời từ kiến thức chung và không nhận đó là nội dung có nguồn tài liệu nội bộ.
 - Có citation không đồng nghĩa đã chứng minh mọi phát biểu trong câu trả lời đúng; chất lượng sử dụng nguồn cần được đánh giá riêng.
-- HTTP upload hiện tạo document mới. Thêm revision vào cùng document đã có ở service nhưng chưa được cung cấp qua multipart route.
+- HTTP upload hiện chỉ có cho kho công ty; upload vào project mới có ở service. Không có cập nhật phiên bản mới cho cùng một tài liệu.
 - Chưa có Skills nghiệp vụ, MCP runtime, công cụ trạng thái/tương thích hoặc tích hợp ticket trong active app.
 - Chưa có trang quản trị settings hoặc ngôn ngữ mặc định của tổ chức. Locale giao diện không tự quyết định ngôn ngữ trả lời của LLM.
 
@@ -196,14 +196,14 @@ Yêu cầu xuyên suốt:
 
 - Không để dữ liệu bị cấm lọt vào kết quả, prompt hoặc citation.
 - Giữ file gốc riêng tư; không trả đường dẫn lưu trữ nội bộ cho trình duyệt.
-- Bảo toàn nội dung revision/chunk và khả năng đối chiếu citation; không ghi đè nội dung đã phát hành.
+- Bảo toàn nội dung file/chunk và khả năng đối chiếu citation; không ghi đè nội dung đã phát hành.
 - Tách dữ liệu tài liệu và kết quả công cụ khỏi chỉ dẫn điều khiển trợ lý.
 - Lỗi kết nối hoặc xử lý phải có trạng thái rõ ràng, không lộ API key hoặc nội dung riêng tư.
 - Khi thiếu bằng chứng, phân biệt kiến thức chung với thông tin xác nhận từ tài liệu hoặc công cụ.
 
 ## 9. Kế hoạch đánh giá
 
-Đánh giá một phiên bản triển khai xác định theo [kế hoạch thực nghiệm](04-experiment-plan.md). Chỉ chấm các khả năng đã triển khai ở mốc đó; ghi rõ phần chưa có và các kiểm tra chưa thực hiện.
+Đánh giá một phiên bản triển khai xác định theo kế hoạch thực nghiệm (tài liệu nội bộ `experiment-plan.md`). Chỉ chấm các khả năng đã triển khai ở mốc đó; ghi rõ phần chưa có và các kiểm tra chưa thực hiện.
 
 | Tiêu chí | Cách đánh giá |
 | --- | --- |
@@ -227,8 +227,8 @@ Kết quả mong đợi là một prototype giúp nhân viên Harmony tự xử 
 
 Tài liệu này dựa trên mẫu đề bài và phần làm rõ bối cảnh, mục tiêu tự xử lý/chuyển ticket do người dùng cung cấp, đồng thời đối chiếu:
 
-- [Product specification](01-product-spec.md): bối cảnh BIM/CAD, người dùng và phạm vi sản phẩm.
-- [Architecture](02-architecture.md) và [access control](03-access-control.md): định hướng và ranh giới quyền.
+- Product specification (tài liệu nội bộ `product-spec.md`): bối cảnh BIM/CAD, người dùng và phạm vi sản phẩm.
+- [Architecture](architecture.md): kiến trúc hiện tại, định hướng và ranh giới quyền.
 - [README](../README.md): chức năng và cấu hình đang sử dụng.
 - Mã active: `backend/ruvie/services/{projects,access,retrieval,chat,llm}.py`, `backend/ruvie/services/documents/`, `backend/ruvie/api/documents.py`, `backend/ruvie/models/projects.py` và `frontend/src/lib/i18n/`.
 

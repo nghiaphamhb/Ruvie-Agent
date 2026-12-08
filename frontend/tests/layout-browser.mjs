@@ -28,15 +28,14 @@ export async function runLayoutChecks(browser, origin) {
     const citation = {
       citation_id: 'c',
       document_id: 'd'.repeat(70),
-      revision_id: 'r'.repeat(70),
       chunk_id: 'ch'.repeat(35),
       ordinal: 1,
       start_offset: 0,
       end_offset: 10,
       title: 'Long source title '.repeat(15),
       source_hash: 'hash'.repeat(40),
-      software: 'Ruvie',
-      software_version: '1',
+      page_start: 12,
+      page_end: 345,
     };
     page.on('pageerror', (error) => errors.push(error.message));
     const models = {
@@ -132,7 +131,7 @@ export async function runLayoutChecks(browser, origin) {
       assert.equal(await page.locator('.answer b').count(), 0, 'answer remains plain text');
       await page.locator('.source-title').click();
       await page.locator('.source-dialog details summary').click();
-      for (const value of [citation.document_id, citation.revision_id, citation.source_hash])
+      for (const value of [citation.document_id, citation.chunk_id, citation.source_hash])
         await page.getByText(value, { exact: true }).scrollIntoViewIfNeeded();
       await bounds();
       assert.deepEqual(

@@ -93,7 +93,7 @@
   "upload.errors.notFound": "No accessible project or document was found.",
   "citations.citation": "Citation",
   "citations.document": "Document",
-  "citations.revision": "Revision",
+  "citations.page": "Page",
   "citations.chunk": "Chunk",
   "citations.offset": "Position",
   "citations.hash": "Source hash",

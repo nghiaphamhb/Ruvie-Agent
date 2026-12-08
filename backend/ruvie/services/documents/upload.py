@@ -1,28 +1,32 @@
+"""Document upload: administrators only, idempotent, into the company library or a project."""
 from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+import re
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ruvie.adapters.blob_storage import BlobStore
 from ruvie.config import EmbeddingProfile
-from ruvie.models import (
-    Document,
-    DocumentRevision,
-    IngestionJob,
-    Membership,
-    Project,
-    RevisionIngestionState,
-    RoleCode,
-)
+from ruvie.models import MAX_DOCUMENT_BYTES, Document, IngestionJob, Project
+from ruvie.services.accounts import AdminAccountService
 from ruvie.services.audit import AuditEventWriter
+from ruvie.services.documents.library_view import (
+    CompanyDocumentView,
+    company_document_view,
+    document_rows,
+)
+
+MAX_TITLE_LENGTH = 500
+MAX_FILENAME_LENGTH = 255
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class UploadValidationError(ValueError):
-    pass
+    """The bytes are not a supported document type."""
 
 
 def detect_mime_type(content: bytes) -> str:
@@ -46,154 +50,194 @@ def detect_mime_type(content: bytes) -> str:
     return "text/plain"
 
 
-class UploadAuthorizationError(PermissionError):
-    pass
+class DocumentUploadError(ValueError):
+    """Rejected upload input; ``code`` is one safe 422 code from the contract."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class ProjectNotFoundError(LookupError):
+    """The target project does not exist."""
 
 
 @dataclass(frozen=True)
-class UploadRequest:
-    """Upload metadata/bytes with actor ID from the session; document_id enables a new revision."""
+class UploadTarget:
+    """Where an upload goes: the company library, or one project."""
+    scope: str
+    project_id: str | None = None
+
+    @classmethod
+    def company(cls) -> "UploadTarget":
+        """Target the company library."""
+        return cls("company")
+
+    @classmethod
+    def project(cls, project_id: str) -> "UploadTarget":
+        """Target one project; the service checks that it exists."""
+        return cls("project", project_id)
+
+
+@dataclass(frozen=True)
+class DocumentUploadRequest:
+    """Upload input; the actor comes from the trusted session, never from the form."""
     actor_user_id: str
-    project_id: str
-    title: str
-    filename: str
-    content: bytes
-    mime_type: str
-    software: str
-    software_version: str
-    document_id: str | None = None
-
-
-@dataclass(frozen=True)
-class UploadResult:
-    """Internal upload result; API omits blob_uri and content_hash from its response."""
-    document_id: str
-    revision_id: str
-    job_id: str
-    blob_uri: str
-    content_hash: str
+    target: UploadTarget
+    request_id: str | None
+    title: str | None
+    filename: str | None
+    content: bytes | None
 
 
 class DocumentUploadService:
-    def __init__(
-        self,
-        session: Session,
-        blob_store: BlobStore,
-        embedding_profile: EmbeddingProfile,
-    ) -> None:
+    """Create one document per upload request for administrators."""
+
+    def __init__(self, session: Session, blob_store: BlobStore, embedding_profile: EmbeddingProfile) -> None:
         self.session = session
         self.blob_store = blob_store
         self.embedding_profile = embedding_profile
 
-    def create_revision(self, request: UploadRequest) -> UploadResult:
-        """Validate membership, store a new revision/job/audit, and return internal IDs."""
-        self._validate(request)
-        self._require_membership(request.actor_user_id, request.project_id)
+    def upload(self, request: DocumentUploadRequest) -> CompanyDocumentView:
+        """Store one document, or return the earlier receipt for a repeated request.
 
-        document = self._document_for(request)
-        revision_number = self._next_revision_number(document.id)
-        revision_id = str(uuid4())
-        # Hash and unique revision key identify this upload without overwriting older content.
-        content_hash = sha256(request.content).hexdigest()
-        suffix = Path(request.filename).suffix.lower()
-        key = f"projects/{request.project_id}/documents/{document.id}/revisions/{revision_number}/{revision_id}{suffix}"
-        blob_uri = self.blob_store.put(key=key, content=request.content, mime_type=request.mime_type)
-        revision = DocumentRevision(
-            id=revision_id,
-            document_id=document.id,
-            project_id=request.project_id,
-            uploaded_by_user_id=request.actor_user_id,
-            revision_number=revision_number,
-            content_hash=content_hash,
-            blob_uri=blob_uri,
-            mime_type=request.mime_type,
-            size_bytes=len(request.content),
-            software=request.software,
-            software_version=request.software_version,
-            ingestion_state=RevisionIngestionState.PENDING,
-            embedding_model_id=self.embedding_profile.model_id,
-            embedding_dimension=self.embedding_profile.dimension,
-            embedding_distance_metric=self.embedding_profile.distance_metric,
+        The administrator row is locked for the transaction, so concurrent requests
+        from the same admin run one after another and a repeated ``request_id`` finds
+        the first result instead of creating a second document.
+
+        Args:
+            request: Target, form values and the session actor. ``request_id``
+                repeats are answered with the first receipt even when the file or
+                target differs.
+
+        Returns:
+            The public view of the new or earlier document.
+
+        Raises:
+            AuthenticationRequired: The actor no longer exists or is inactive.
+            AdminRequired: The actor is not an administrator.
+            ProjectNotFoundError: The target project does not exist.
+            DocumentUploadError: The input breaks one contract rule (422 code).
+        """
+        request_id = request.request_id or ""
+        if not _REQUEST_ID.fullmatch(request_id):
+            raise DocumentUploadError("validation_error")
+        AdminAccountService(self.session).require_admin(request.actor_user_id, lock=True)
+        earlier = self._receipt_for(request.actor_user_id, request_id)
+        if earlier is not None:
+            self.session.commit()
+            return earlier
+        target = request.target
+        if target.scope == "project":
+            if not target.project_id or self.session.get(Project, target.project_id) is None:
+                self.session.rollback()
+                raise ProjectNotFoundError(target.project_id)
+        elif target.scope != "company":
+            raise DocumentUploadError("validation_error")
+
+        title, filename, content, mime_type = self._validate(request)
+        document_id = str(uuid4())
+        suffix = ".pdf" if mime_type == "application/pdf" else ".txt"
+        # The key holds no user data; the URI never leaves the backend.
+        prefix = "company" if target.scope == "company" else f"projects/{target.project_id}"
+        blob_uri = self.blob_store.put(
+            key=f"{prefix}/documents/{document_id}{suffix}",
+            content=content,
+            mime_type=mime_type,
         )
-        job = IngestionJob(id=str(uuid4()), document_revision_id=revision.id)
-
         try:
-            if request.document_id is None:
-                self.session.add(document)
-            self.session.add_all((revision, job))
-            AuditEventWriter.append(
-                self.session,
-                request.actor_user_id,
-                action="document.upload",
-                resource_type="document",
-                resource_id=document.id,
-                project_id=request.project_id,
-                outcome="allow",
-                reason="revision_created",
-            )
+            self._persist(request.actor_user_id, request_id, target, document_id,
+                          title, filename, content, mime_type, blob_uri)
             self.session.commit()
+        except IntegrityError:
+            self._discard(blob_uri)
+            # Another transaction stored this request first; answer with its receipt.
+            earlier = self._receipt_for(request.actor_user_id, request_id)
+            if earlier is None:
+                raise
+            return earlier
         except Exception:
-            self.session.rollback()
-            # If DB persistence fails, best-effort cleanup removes the newly written private blob.
-            with suppress(Exception):
-                self.blob_store.delete(blob_uri)
+            self._discard(blob_uri)
             raise
+        view = self._receipt_for(request.actor_user_id, request_id)
+        if view is None:
+            raise RuntimeError("stored document is missing")
+        return view
 
-        return UploadResult(document.id, revision.id, job.id, blob_uri, content_hash)
-
-    def _validate(self, request: UploadRequest) -> None:
-        """Reject blank required metadata and empty bytes before writing a blob."""
-        for name, value in (
-            ("project_id", request.project_id),
-            ("title", request.title),
-            ("filename", request.filename),
-            ("mime_type", request.mime_type),
-            ("software", request.software),
-            ("software_version", request.software_version),
-        ):
-            if not value.strip():
-                raise UploadValidationError(f"{name} is required")
+    def _validate(self, request: DocumentUploadRequest) -> tuple[str, str, bytes, str]:
+        """Check title, then file presence, size and type; return cleaned values."""
+        title = (request.title or "").strip()
+        if not title:
+            raise DocumentUploadError("title_required")
+        if len(title) > MAX_TITLE_LENGTH:
+            raise DocumentUploadError("title_too_long")
+        if request.content is None:
+            raise DocumentUploadError("file_required")
         if not request.content:
-            raise UploadValidationError("content is required")
+            raise DocumentUploadError("file_empty")
+        if len(request.content) > MAX_DOCUMENT_BYTES:
+            raise DocumentUploadError("file_too_large")
+        try:
+            mime_type = detect_mime_type(request.content)
+        except UploadValidationError:
+            raise DocumentUploadError("file_type_unsupported") from None
+        return title, self._clean_filename(request.filename, mime_type), request.content, mime_type
 
-    def _require_membership(self, user_id: str, project_id: str) -> None:
-        """Require project membership; audit and reject unauthorized uploads."""
-        membership_id = self.session.scalar(
-            select(Membership.id).where(Membership.user_id == user_id, Membership.project_id == project_id).limit(1)
+    @staticmethod
+    def _clean_filename(filename: str | None, mime_type: str) -> str:
+        """Keep only the base name, shortened to the column size with its extension kept."""
+        name = Path((filename or "").replace("\\", "/")).name.strip()
+        if not name:
+            name = "document.pdf" if mime_type == "application/pdf" else "document.txt"
+        if len(name) > MAX_FILENAME_LENGTH:
+            suffix = Path(name).suffix[:16]
+            name = name[: MAX_FILENAME_LENGTH - len(suffix)] + suffix
+        return name
+
+    def _persist(self, actor_user_id: str, request_id: str, target: UploadTarget, document_id: str,
+                 title: str, filename: str, content: bytes, mime_type: str, blob_uri: str) -> None:
+        """Add the document, its ingestion job and the audit event."""
+        self.session.add(Document(
+            id=document_id,
+            scope=target.scope,
+            project_id=target.project_id,
+            title=title,
+            original_filename=filename,
+            mime_type=mime_type,
+            size_bytes=len(content),
+            content_hash=sha256(content).hexdigest(),
+            blob_uri=blob_uri,
+            uploaded_by_user_id=actor_user_id,
+            upload_request_id=request_id,
+            embedding_model_id=self.embedding_profile.model_id,
+        ))
+        self.session.flush()
+        self.session.add(IngestionJob(id=str(uuid4()), document_id=document_id))
+        AuditEventWriter.append(
+            self.session,
+            actor_user_id,
+            action="document.upload",
+            resource_type="document",
+            resource_id=document_id,
+            project_id=target.project_id,
+            outcome="allow",
+            reason="document_created",
         )
-        if membership_id is None:
-            project_exists = self.session.scalar(select(Project.id).where(Project.id == project_id)) is not None
-            AuditEventWriter.append(
-                self.session,
-                user_id,
-                action="document.upload",
-                resource_type="project",
-                resource_id=project_id,
-                project_id=project_id if project_exists else None,
-                outcome="deny",
-                reason="project_membership_required",
+
+    def _receipt_for(self, actor_user_id: str, request_id: str) -> CompanyDocumentView | None:
+        """Load the document this actor created with this request ID, if any."""
+        row = self.session.execute(
+            document_rows()
+            .where(
+                Document.uploaded_by_user_id == actor_user_id,
+                Document.upload_request_id == request_id,
             )
-            self.session.commit()
-            raise UploadAuthorizationError("project membership is required for upload")
+            .execution_options(populate_existing=True)
+        ).first()
+        return company_document_view(row) if row is not None else None
 
-    def _document_for(self, request: UploadRequest) -> Document:
-        """Create a document or verify the existing document belongs to the requested project."""
-        if request.document_id is None:
-            return Document(
-                id=str(uuid4()),
-                project_id=request.project_id,
-                title=request.title,
-                allowed_role_codes=[role.value for role in RoleCode],
-            )
-
-        document = self.session.get(Document, request.document_id)
-        if document is None or document.project_id != request.project_id:
-            raise UploadValidationError("document does not belong to project")
-        return document
-
-    def _next_revision_number(self, document_id: str) -> int:
-        """Return the next revision number without overwriting previous content."""
-        previous = self.session.scalar(
-            select(func.max(DocumentRevision.revision_number)).where(DocumentRevision.document_id == document_id)
-        )
-        return (previous or 0) + 1
+    def _discard(self, blob_uri: str) -> None:
+        """Roll back and remove the blob written for a transaction that did not commit."""
+        self.session.rollback()
+        with suppress(Exception):
+            self.blob_store.delete(blob_uri)

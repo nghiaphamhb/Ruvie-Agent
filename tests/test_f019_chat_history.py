@@ -73,7 +73,7 @@ class HistorySchemaTests(_HistoryFixture):
         self.db.flush()
         # Provenance survives missing/deleted source objects, so reads can fail closed.
         self.db.add(ChatAttemptSource(attempt_id='attempt', ordinal=1,
-                    document_id='missing', revision_id='missing', chunk_id='missing', citation={}))
+                    document_id='missing', chunk_id='missing', citation={}))
         self.db.commit()
         self.db.delete(self.db.get(ChatConversation, 'chat'))
         self.db.commit()
@@ -167,7 +167,7 @@ class HistoryServiceTests(_HistoryFixture):
         self.db.add(self.attempt(answer='private answer'))
         self.db.flush()
         self.db.add(ChatAttemptSource(attempt_id='attempt', ordinal=1,
-                    document_id='missing', revision_id='missing', chunk_id='missing',
+                    document_id='missing', chunk_id='missing',
                     citation={'title': 'private title'}))
         self.db.commit()
         turn = service.detail('owner', 'chat')['turns'][0]
@@ -234,7 +234,7 @@ class GenerationLifecycleTests(_HistoryFixture):
         accepted = service.accept('owner', 'new', '  First   question  ', 'model')
         self.assertEqual(self.db.get(ChatConversation, accepted['conversation_id']).title, 'First question')
         from ruvie.services.documents.citation import CitationBuilder
-        citation = CitationBuilder.build('missing', 'revision', 'chunk', 1, 0, 10, 'Title', 'hash', 'CAD', '1')
+        citation = CitationBuilder.build('missing', 'chunk', 1, 0, 10, None, None, 'Title', 'hash')
         self.assertTrue(service.persist('owner', accepted['attempt_id'], citations=[citation.to_dict()]))
         self.assertTrue(service.persist('owner', accepted['attempt_id'], text='secret', state='completed'))
         turn = service.detail('owner', accepted['conversation_id'])['turns'][0]
@@ -297,34 +297,29 @@ class HistoryHttpTests(unittest.TestCase):
                 csrf.assert_called_once()
 
 class SourceAuthorizationTests(_HistoryFixture):
-    def test_revoked_grant_redacts_whole_attempt_without_hiding_independent_turn(self):
-        from ruvie.models import Project, Document, DocumentRevision, DocumentChunk, AccessGrant
+    def test_revoked_membership_redacts_whole_attempt_without_hiding_independent_turn(self):
+        from ruvie.models import Project, Document, DocumentChunk, Membership
+        from document_fixtures import make_document
         from ruvie.services.chat.conversations import ConversationService
         self.db.add(Project(id='project', code='history', name='History'))
         self.db.flush()
-        self.db.add(Document(id='document', project_id='project', title='Private title', allowed_role_codes=[]))
+        self.db.add(make_document('document', 'project', 'Private title', blob_uri='private://must-not-leak'))
         self.db.flush()
-        self.db.add(DocumentRevision(id='revision', document_id='document', project_id='project',
-            revision_number=1, content_hash='a'*64, blob_uri='private://must-not-leak', mime_type='text/plain',
-            size_bytes=10, software='CAD', software_version='1', embedding_model_id='baai/bge-m3',
-            embedding_dimension=1024, embedding_distance_metric='cosine'))
-        self.db.flush()
-        self.db.add(DocumentChunk(id='chunk', document_revision_id='revision', document_id='document',
-            project_id='project', ordinal=0, text='private source', content_hash='a'*64,
-            start_offset=0, end_offset=10, software='CAD', software_version='1', embedding=[0.0]*1024))
-        grant=AccessGrant(id='grant', resource_id='document', principal_id='owner')
-        self.db.add(grant)
+        self.db.add(DocumentChunk(id='chunk', document_id='document', ordinal=0, text='private source',
+            start_offset=0, end_offset=10, embedding=[0.0]*1024))
+        membership=Membership(id='source-membership', project_id='project', user_id='owner')
+        self.db.add(membership)
         self.db.add(self.attempt(answer='private answer'))
         self.db.flush()
         self.db.add(ChatAttemptSource(attempt_id='attempt', ordinal=1, document_id='document',
-            revision_id='revision', chunk_id='chunk', citation={'title':'Private title'}))
+            chunk_id='chunk', citation={'title':'Private title'}))
         self.db.add(ChatTurn(id='independent', conversation_id='chat', ordinal=2, question='Independent'))
         self.db.commit()
         service=ConversationService(self.db)
         visible=service.detail('owner','chat')['turns'][0]
         self.assertEqual(visible['answer'],'private answer')
         self.assertFalse(visible['content_unavailable'])
-        self.db.delete(grant)
+        self.db.delete(membership)
         self.db.commit()
         hidden=service.detail('owner','chat')['turns']
         self.assertEqual(hidden[0]['answer'],'')
@@ -332,16 +327,9 @@ class SourceAuthorizationTests(_HistoryFixture):
         self.assertTrue(hidden[0]['content_unavailable'])
         self.assertEqual(hidden[1]['question'],'Independent')
         self.assertNotIn('private://',str(hidden))
-        # Membership revocation uses the same database predicate as direct grants.
-        from ruvie.models import Role, RoleCode, Membership
-        role=self.db.scalar(select(Role).where(Role.code == RoleCode.IT_SUPPORT))
-        if role is None:
-            role=Role(id='history-role',code=RoleCode.IT_SUPPORT)
-            self.db.add(role)
-            self.db.flush()
+        # Rejoining restores access; leaving revokes it again.
         document=self.db.get(Document,'document')
-        document.allowed_role_codes=[RoleCode.IT_SUPPORT.value]
-        member=Membership(id='history-membership',user_id='owner',project_id='project',role_id=role.id)
+        member=Membership(id='history-membership',user_id='owner',project_id='project')
         self.db.add(member)
         self.db.commit()
         self.assertEqual(service.detail('owner','chat')['turns'][0]['answer'],'private answer')

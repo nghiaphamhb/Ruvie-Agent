@@ -93,7 +93,7 @@
   "upload.errors.notFound": "Không tìm thấy project hoặc tài liệu được phép truy cập.",
   "citations.citation": "Citation",
   "citations.document": "Document",
-  "citations.revision": "Revision",
+  "citations.page": "Trang",
   "citations.chunk": "Chunk",
   "citations.offset": "Vị trí",
   "citations.hash": "Source hash",

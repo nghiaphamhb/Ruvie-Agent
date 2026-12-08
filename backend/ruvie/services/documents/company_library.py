@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from ruvie.models import Document
 from ruvie.services.documents.access import DocumentAccessService
-from ruvie.services.documents.company_upload import (
+from ruvie.services.documents.library_view import (
     CompanyDocumentView,
     company_document_rows,
     company_document_status_sql,

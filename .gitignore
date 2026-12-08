@@ -53,3 +53,5 @@ CLAUDE.md
 /references/**/logs/
 /references/**/__pycache__/
 /references/**/backend/data/cache/
+
+ruvie-before-0020.dump

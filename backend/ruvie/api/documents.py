@@ -1,81 +1,26 @@
-from ruvie.adapters.blob_storage import BlobStore
-from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
+from ruvie.adapters.blob_storage import BlobStore
 from ruvie.adapters.embedding import QueryEmbedder
-from ruvie.api.security import check_origin, verify_csrf
-from ruvie.config import Settings
 from ruvie.contracts.documents import RetrievalBody
-from ruvie.dependencies import get_authenticated_user_id, get_blob_store, get_query_embedder, get_session, get_settings
-from ruvie.services.documents.upload import (
-    DocumentUploadService,
-    UploadAuthorizationError,
-    UploadRequest,
-    UploadValidationError,
-    detect_mime_type,
-)
-from ruvie.services.documents.status import DocumentStatusService
+from ruvie.dependencies import get_authenticated_user_id, get_blob_store, get_query_embedder, get_session
+from ruvie.services.documents.content import DocumentContentService, DocumentContentUnavailable
 from ruvie.services.documents.retrieval import DocumentQueryService
 from ruvie.services.ai.embedding import EmbeddingUnavailableError
 
 
 router = APIRouter(prefix="/documents", tags=["documents"])
-MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MiB
 
-
-@router.post("/upload", status_code=202)
-async def upload_document(
-    request: Request,
-    project_id: str = Form(..., max_length=36),
-    title: str = Form(..., max_length=500),
-    software: str = Form(..., max_length=255),
-    software_version: str = Form(..., max_length=255),
-    file: UploadFile = File(...),
-    user_id: str = Depends(get_authenticated_user_id),
-    session: Session = Depends(get_session),
-    blob_store: BlobStore = Depends(get_blob_store),
-    settings: Settings = Depends(get_settings),
-) -> dict[str, str | None]:
-    """POST /documents/upload: multipart metadata/file -> IDs and pending status (202)."""
-    check_origin(request, settings)
-    verify_csrf(request, user_id, session)
-    # Read one extra byte to detect oversized uploads without loading the whole file.
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="file too large")
-    try:
-        mime_type = detect_mime_type(content)
-        filename = Path((file.filename or "").replace("\\", "/")).name
-        if len(filename) > 255:
-            raise UploadValidationError("filename is too long")
-        result = DocumentUploadService(session, blob_store, settings.embedding_profile).create_revision(
-            UploadRequest(user_id, project_id, title, filename, content, mime_type, software, software_version)
-        )
-    except UploadAuthorizationError as error:
-        raise HTTPException(status_code=404, detail="project not found") from error
-    except UploadValidationError as error:
-        raise HTTPException(status_code=422, detail="upload rejected") from error
-    return {
-        "document_id": result.document_id,
-        "revision_id": result.revision_id,
-        "job_id": result.job_id,
-        "status": "pending",
-    }
-
-
-@router.get("/revisions/{revision_id}/status")
-def get_revision_status(
-    revision_id: str,
-    user_id: str = Depends(get_authenticated_user_id),
-    session: Session = Depends(get_session),
-) -> dict[str, str | None]:
-    """GET revision status: session + revision ID -> safe status, or 404 if unavailable."""
-    result = DocumentStatusService(session).get_revision_status(user_id, revision_id)
-    if result is None:
-        raise HTTPException(status_code=404, detail="revision not found")
-    return {"revision_id": result.revision_id, "status": result.status, "error_code": result.error_code}
+# Sent on every content response, success or error.
+_CONTENT_HEADERS = {
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox",
+}
 
 
 @router.post("/retrieve")
@@ -97,3 +42,30 @@ def retrieve_chunks(
          "citation": hit.citation.to_dict()}
         for hit in hits
     ]
+
+
+@router.get("/{document_id}/content")
+def get_document_content(
+    document_id: str,
+    download: bool = Query(False),
+    user_id: str = Depends(get_authenticated_user_id),
+    session: Session = Depends(get_session),
+    blob_store: BlobStore = Depends(get_blob_store),
+) -> Response:
+    """GET one readable document's file; ``?download=1`` returns it as an attachment.
+
+    Missing and unreadable documents give the same 404; the storage URI is never sent.
+    """
+    try:
+        content = DocumentContentService(session, blob_store).read(user_id, document_id, download=download)
+    except DocumentContentUnavailable:
+        return JSONResponse(status_code=503, content={"detail": {"code": "service_unavailable"}},
+                            headers=_CONTENT_HEADERS)
+    if content is None:
+        return JSONResponse(status_code=404, content={"detail": {"code": "document_not_found"}},
+                            headers=_CONTENT_HEADERS)
+    media_type = "text/plain; charset=utf-8" if content.mime_type == "text/plain" else content.mime_type
+    disposition = "attachment" if download else "inline"
+    headers = {**_CONTENT_HEADERS,
+               "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(content.filename, safe='')}"}
+    return Response(content=content.content, media_type=media_type, headers=headers)

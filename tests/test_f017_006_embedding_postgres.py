@@ -14,6 +14,7 @@ from ruvie.contracts.embedding import EmbeddingConnectionRequest
 from ruvie.services.ai.embedding import EmbeddingConnectionService
 from ruvie.services.ai.llm import LlmConfigurationConflict
 import test_f005_007_e2e as fixtures
+from document_fixtures import make_document
 
 
 class EmbeddingPostgresTests(unittest.TestCase):
@@ -58,15 +59,18 @@ class EmbeddingPostgresTests(unittest.TestCase):
                 models.AuditEvent.action=='embedding.organization_settings.update')))),1)
 
     def test_upgrade_downgrade_preserves_reply_and_documents(self):
-        csrf,_=self.fixture._login('alpha@example.test')
-        uploaded=self.fixture._upload(csrf,'project-alpha','Existing guide',b'Existing private content')
-        self.assertEqual(uploaded.status_code,202,uploaded.text)
-        self.fixture._run_worker_once()
+        from test_f002_005_audit_events import seed_ready_chunks
+
+        self.fixture._login('alpha@example.test')
+        with self.factory() as db:
+            db.add(make_document('migration-document','project-alpha','Existing guide'))
+            db.commit()
+            seed_ready_chunks(db)
         config=Config(str(fixtures.BACKEND/'alembic.ini'))
         with self.factory() as db:
             before=db.get(models.OrganizationLlmSettings,1).allowed_model_ids
-            revisions=list(db.execute(text('SELECT id,content_hash,embedding_model_id,embedding_dimension,embedding_distance_metric FROM document_revisions')))
-            chunks=list(db.execute(text('SELECT id,content_hash,embedding FROM document_chunks')))
+            documents=list(db.execute(text('SELECT id,content_hash,embedding_model_id,blob_uri FROM documents')))
+            chunks=list(db.execute(text('SELECT id,text,embedding FROM document_chunks')))
             self.assertTrue(chunks)
         with patch.dict(os.environ,{'DATABASE_URL':self.fixture.database_url}):
             command.downgrade(config,'0012_organization_llm_settings')
@@ -75,8 +79,8 @@ class EmbeddingPostgresTests(unittest.TestCase):
             row=db.get(models.OrganizationEmbeddingSettings,1)
             self.assertEqual((row.version,row.base_url,row.api_key_ciphertext,row.model_id),(0,None,None,None))
             self.assertEqual(db.get(models.OrganizationLlmSettings,1).allowed_model_ids,before)
-            self.assertEqual(list(db.execute(text('SELECT id,content_hash,embedding_model_id,embedding_dimension,embedding_distance_metric FROM document_revisions'))),revisions)
-            self.assertEqual(list(db.execute(text('SELECT id,content_hash,embedding FROM document_chunks'))),chunks)
+            self.assertEqual(list(db.execute(text('SELECT id,content_hash,embedding_model_id,blob_uri FROM documents'))),documents)
+            self.assertEqual(list(db.execute(text('SELECT id,text,embedding FROM document_chunks'))),chunks)
 
     def test_two_processes_read_new_connection_without_restart(self):
         # The child keeps running through an admin commit and reads settings again.

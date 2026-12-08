@@ -4,13 +4,12 @@ from __future__ import annotations
 import base64
 import json
 from datetime import datetime, timezone
-from dataclasses import fields
 from sqlalchemy import select, update, func, or_, and_
 from sqlalchemy.orm import Session
-from ruvie.models import Document, DocumentChunk, DocumentRevision
+from ruvie.models import Document, DocumentChunk
 from ruvie.models.chat import ChatConversation, ChatTurn, ChatGenerationAttempt, ChatAttemptSource, ChatAttemptContextSource
 from ruvie.services.documents.access import DocumentAccessService
-from ruvie.services.documents.citation import Citation
+from ruvie.services.documents.citation import public_citation
 
 
 class ConversationError(Exception):
@@ -114,12 +113,9 @@ class ConversationService:
             ChatAttemptContextSource.attempt_id.in_([attempt.id for attempt in attempts.values()]))))
         readable = DocumentAccessService.readable_documents_statement(self.db, owner).with_only_columns(Document.id)
         # A retained ID is not proof that a source exists or is still readable.
-        verified = set(self.db.execute(select(DocumentChunk.document_id,
-                    DocumentChunk.document_revision_id, DocumentChunk.id).join(
-                    DocumentRevision, DocumentRevision.id == DocumentChunk.document_revision_id).where(
+        verified = set(self.db.execute(select(DocumentChunk.document_id, DocumentChunk.id).where(
                     DocumentChunk.id.in_([source.chunk_id for source in sources + context_sources]),
-                    DocumentChunk.document_id.in_(readable),
-                    DocumentRevision.document_id == DocumentChunk.document_id)).all()) if sources or context_sources else set()
+                    DocumentChunk.document_id.in_(readable))).all()) if sources or context_sources else set()
         by_attempt = {}
         for source in sources:
             by_attempt.setdefault(source.attempt_id, []).append(source)
@@ -127,17 +123,17 @@ class ConversationService:
         for source in context_sources:
             context_by_attempt.setdefault(source.attempt_id, []).append(source)
         turns = []
-        citation_keys = {field.name for field in fields(Citation)}
         for turn in page:
             attempt = attempts.get(turn.id)
             linked = by_attempt.get(attempt.id, []) if attempt else []
-            unavailable = any((source.document_id, source.revision_id, source.chunk_id) not in verified
+            unavailable = any((source.document_id, source.chunk_id) not in verified
                 for source in linked + (context_by_attempt.get(attempt.id, []) if attempt else []))
             turns.append(dict(id=turn.id, ordinal=turn.ordinal, question=turn.question,
                 created_at=turn.created_at.isoformat(), attempt_id=attempt.id if attempt else None,
                 model_id=attempt.model_id if attempt else None, status=attempt.state if attempt else None,
                 answer=attempt.answer if attempt and not unavailable else '',
-                citations=[{key: value for key, value in source.citation.items() if key in citation_keys} for source in linked] if not unavailable else [],
+                # Citations saved before BE023 are converted to the current shape.
+                citations=[public_citation(source.citation) for source in linked] if not unavailable else [],
                 context_flags=[flag for flag in (attempt.context_metadata or {}).get('flags', [])
                     if flag in {'truncated', 'history_filtered', 'summary_failed', 'query_fallback'}] if attempt else [],
                 content_unavailable=unavailable, error_code=attempt.error_code if attempt else None,
@@ -148,17 +144,14 @@ class ConversationService:
         self.db.commit()
         return result
 
-    def verified_context_sources(self, owner: str, sources: set[tuple[str, str, str]]) -> set:
-        """Apply the shared readable predicate before using retained source identities."""
+    def verified_context_sources(self, owner: str, sources: set[tuple[str, str]]) -> set:
+        """Return the (document, chunk) sources that still exist and are readable by the owner."""
         if not sources:
             return set()
         readable = DocumentAccessService.readable_documents_statement(self.db, owner).with_only_columns(Document.id)
-        return set(self.db.execute(select(DocumentChunk.document_id,
-            DocumentChunk.document_revision_id, DocumentChunk.id).join(DocumentRevision,
-            DocumentRevision.id == DocumentChunk.document_revision_id).where(
-            DocumentChunk.id.in_([source[2] for source in sources]),
-            DocumentChunk.document_id.in_(readable),
-            DocumentRevision.document_id == DocumentChunk.document_id)).all()) & sources
+        return set(self.db.execute(select(DocumentChunk.document_id, DocumentChunk.id).where(
+            DocumentChunk.id.in_([source[1] for source in sources]),
+            DocumentChunk.document_id.in_(readable))).all()) & sources
 
     def context_snapshot(self, owner: str, conversation_id: str, cutoff: int,
                          policy_version: int, *, recent_limit: int = 6):
@@ -200,7 +193,7 @@ class ConversationService:
             for model in (ChatAttemptSource, ChatAttemptContextSource):
                 for source in self.db.scalars(select(model).where(model.attempt_id.in_(ids))):
                     by_attempt.setdefault(source.attempt_id, set()).add(
-                        (source.document_id, source.revision_id, source.chunk_id))
+                        (source.document_id, source.chunk_id))
             all_sources = set().union(*by_attempt.values()) if by_attempt else set()
             verified = self.verified_context_sources(owner, all_sources)
             for row in rows:
@@ -281,7 +274,7 @@ class ConversationService:
             if [(i.ordinal, i.turn_id, i.attempt_id, i.skipped) for i in inputs] != [
                     (e['ordinal'], e['turn_id'], e['attempt_id'], e['skipped']) for e in covered]:
                 continue
-            sources = {(s.document_id, s.revision_id, s.chunk_id) for s in self.db.scalars(
+            sources = {(s.document_id, s.chunk_id) for s in self.db.scalars(
                 select(ChatContextCheckpointSource).where(ChatContextCheckpointSource.checkpoint_id == checkpoint.id))}
             expected = {tuple(source) for e in covered if not e['skipped'] for source in e['sources']}
             if sources != expected or self.verified_context_sources(owner, sources) != sources:
@@ -316,7 +309,7 @@ class ConversationService:
         self.db.add_all([ChatContextCheckpointInput(checkpoint_id=checkpoint_id, ordinal=e['ordinal'],
             turn_id=e['turn_id'], attempt_id=e['attempt_id'], skipped=e['skipped']) for e in prefix])
         self.db.add_all([ChatContextCheckpointSource(checkpoint_id=checkpoint_id,
-            document_id=d, revision_id=r, chunk_id=c) for d, r, c in sorted(sources)])
+            document_id=d, chunk_id=c) for d, c in sorted(sources)])
         self.db.commit()
         return checkpoint_id
 
@@ -427,17 +420,16 @@ class ConversationService:
                 raise ConversationError(409, 'context_already_recorded')
             if context_metadata.get('prepared') is not True:
                 raise ValueError('incomplete context metadata')
-            for document_id, revision_id, chunk_id in sorted(set(context_sources)):
+            for document_id, chunk_id in sorted(set(context_sources)):
                 self.db.add(ChatAttemptContextSource(attempt_id=attempt.id,
-                    document_id=document_id, revision_id=revision_id, chunk_id=chunk_id))
+                    document_id=document_id, chunk_id=chunk_id))
             attempt.context_metadata = context_metadata
         if citations is not None:
             if self.db.scalar(select(ChatAttemptSource.attempt_id).where(ChatAttemptSource.attempt_id == attempt.id).limit(1)):
                 raise ConversationError(409, 'sources_already_recorded')
             for ordinal, citation in enumerate(citations, 1):
                 self.db.add(ChatAttemptSource(attempt_id=attempt.id, ordinal=ordinal,
-                    document_id=citation['document_id'], revision_id=citation['revision_id'],
-                    chunk_id=citation['chunk_id'], citation=citation))
+                    document_id=citation['document_id'], chunk_id=citation['chunk_id'], citation=citation))
         attempt.answer += text
         now = datetime.now(timezone.utc)
         attempt.lease_expires_at = now + timedelta(seconds=60)

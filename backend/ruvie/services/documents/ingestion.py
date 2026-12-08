@@ -1,4 +1,4 @@
-from hashlib import sha256
+from bisect import bisect_right
 from io import BytesIO
 import logging
 from datetime import datetime, timedelta, timezone
@@ -15,8 +15,11 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from ruvie.config import EmbeddingProfile
-from ruvie.models import DocumentChunk, DocumentRevision, IngestionJob, IngestionJobState, RevisionIngestionState
+from ruvie.models import Document, DocumentChunk, IngestionJob, IngestionJobState
 from ruvie.adapters.blob_storage import BlobStore
+
+# The chunk vector column and its index are fixed to this profile.
+PINNED_DIMENSION, PINNED_DISTANCE_METRIC = 1024, "cosine"
 
 
 class EmbeddingAdapter(Protocol):
@@ -43,17 +46,54 @@ class _IngestionFailure(Exception):
 class TextExtractor:
     def extract(self, content: bytes, mime_type: str) -> str:
         """Convert UTF-8 text or PDF bytes into text; unsupported MIME types fail."""
+        return self.extract_with_pages(content, mime_type)[0]
+
+    def extract_with_pages(self, content: bytes, mime_type: str) -> tuple[str, list[int] | None]:
+        """Convert the bytes into text and record where each PDF page starts.
+
+        PDF pages are joined with one line break, so offsets match ``extract``.
+
+        Returns:
+            The text, and for a PDF the character offset at which each page starts
+            (first page at index 0); ``None`` for plain text.
+
+        Raises:
+            ValueError: The MIME type is not supported.
+            UnicodeDecodeError: Text bytes are not UTF-8.
+        """
         if mime_type.startswith("text/"):
-            return content.decode("utf-8")
+            return content.decode("utf-8"), None
         if mime_type == "application/pdf":
             from pypdf import PdfReader
 
-            return "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(content)).pages)
+            pages = [page.extract_text() or "" for page in PdfReader(BytesIO(content)).pages]
+            starts, offset = [], 0
+            for page in pages:
+                starts.append(offset)
+                offset += len(page) + 1
+            return "\n".join(pages), starts
         raise ValueError("unsupported document MIME type")
 
 
+def chunk_pages(page_starts: list[int] | None, start: int, end: int) -> tuple[int | None, int | None]:
+    """Return the one-based first and last page of the text range ``[start, end)``.
+
+    Args:
+        page_starts: Offsets from ``TextExtractor.extract_with_pages``; ``None`` or
+            empty for text without pages.
+        start: First character of the chunk.
+        end: Exclusive end of the chunk; must be greater than ``start``.
+
+    Returns:
+        ``(page_start, page_end)``, or ``(None, None)`` without page offsets.
+    """
+    if not page_starts:
+        return None, None
+    return bisect_right(page_starts, start), bisect_right(page_starts, end - 1)
+
+
 class DocumentIngestionWorker:
-    """Process private revision blobs into chunks/vectors; expose fully ready revisions only."""
+    """Process private document blobs into chunks/vectors; only ready documents are searchable."""
 
     def __init__(
         self,
@@ -149,26 +189,23 @@ class DocumentIngestionWorker:
             .with_for_update(skip_locked=True)
         ).all()
         for job in stale:
-            revision = self.session.get(DocumentRevision, job.document_revision_id)
-            self.session.execute(delete(DocumentChunk).where(DocumentChunk.document_revision_id == revision.id))
+            self.session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == job.document_id))
             if job.attempt_count >= MAX_ATTEMPTS:
                 job.state, job.error_code = IngestionJobState.FAILED, "worker_interrupted"
-                revision.ingestion_state = RevisionIngestionState.FAILED
             else:
                 job.state, job.error_code = IngestionJobState.PENDING, "worker_interrupted"
-                revision.ingestion_state = RevisionIngestionState.PENDING
         if stale:
             self.session.commit()
 
     def _ingest(self, job_id: str) -> None:
         """Read a private blob, extract/chunk/embed, then mark ready after all batches succeed."""
         job = self.session.get(IngestionJob, job_id)
-        revision = self.session.get(DocumentRevision, job.document_revision_id)
-        if (revision.embedding_model_id, revision.embedding_dimension, revision.embedding_distance_metric) != (self.profile.model_id, self.profile.dimension, self.profile.distance_metric):
+        document = self.session.get(Document, job.document_id)
+        if (document.embedding_model_id, PINNED_DIMENSION, PINNED_DISTANCE_METRIC) != (
+            self.profile.model_id, self.profile.dimension, self.profile.distance_metric
+        ):
             raise _IngestionFailure("embedding_profile_mismatch")
-        revision_id, document_id, project_id = revision.id, revision.document_id, revision.project_id
-        mime_type, blob_uri = revision.mime_type, revision.blob_uri
-        software, software_version = revision.software, revision.software_version
+        document_id, mime_type, blob_uri = document.id, document.mime_type, document.blob_uri
         self.session.commit()
         try:
             content = self.blob_store.get(blob_uri)
@@ -179,16 +216,16 @@ class DocumentIngestionWorker:
         if not (mime_type.startswith("text/") or mime_type == "application/pdf"):
             raise _IngestionFailure("unsupported_mime_type")
         try:
-            text = self.extractor.extract(content, mime_type)
+            text, page_starts = self.extractor.extract_with_pages(content, mime_type)
         except Exception as error:
             raise _IngestionFailure("invalid_document") from error
         pieces = self._chunks(text)
         if not pieces:
             raise _IngestionFailure("empty_content")
-        self.session.execute(delete(DocumentChunk).where(DocumentChunk.document_revision_id == revision_id))
+        self.session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
         self.session.commit()
 
-        # Partial batches remain hidden because retrieval accepts only READY revisions.
+        # Partial batches remain hidden because retrieval accepts only documents with a ready job.
         for batch_start in range(0, len(pieces), EMBED_BATCH_SIZE):
             batch = pieces[batch_start : batch_start + EMBED_BATCH_SIZE]
             try:
@@ -218,21 +255,19 @@ class DocumentIngestionWorker:
                 raise _IngestionFailure("invalid_embedding_response") from error
 
             for offset, ((chunk_text, start, end), vector) in enumerate(zip(batch, normalized, strict=True)):
+                page_start, page_end = chunk_pages(page_starts, start, end)
                 self.session.add(DocumentChunk(
-                    id=str(uuid4()), document_revision_id=revision_id,
-                    document_id=document_id, project_id=project_id,
+                    id=str(uuid4()), document_id=document_id,
                     ordinal=batch_start + offset, text=chunk_text,
-                    content_hash=sha256(chunk_text.encode()).hexdigest(),
-                    start_offset=start, end_offset=end, software=software,
-                    software_version=software_version, embedding=vector,
+                    start_offset=start, end_offset=end,
+                    page_start=page_start, page_end=page_end, embedding=vector,
                 ))
             job = self.session.get(IngestionJob, job_id)
             job.updated_at = datetime.now(timezone.utc)
             self.session.commit()
 
         job = self.session.get(IngestionJob, job_id)
-        revision = self.session.get(DocumentRevision, revision_id)
-        revision.ingestion_state, job.state, job.error_code = RevisionIngestionState.READY, IngestionJobState.COMPLETED, None
+        job.state, job.error_code = IngestionJobState.READY, None
         job.updated_at = datetime.now(timezone.utc)
         self.session.commit()
 
@@ -240,8 +275,7 @@ class DocumentIngestionWorker:
         """Rollback and remove partial chunks; store a safe error code and bounded retry state."""
         self.session.rollback()
         job = self.session.get(IngestionJob, job_id)
-        revision = self.session.get(DocumentRevision, job.document_revision_id)
-        self.session.execute(delete(DocumentChunk).where(DocumentChunk.document_revision_id == revision.id))  # Remove batches committed before the failure.
+        self.session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == job.document_id))  # Remove batches committed before the failure.
         failure = error if isinstance(error, _IngestionFailure) else _IngestionFailure(
             "network_configuration_pending" if isinstance(error, NetworkConfigurationPendingError)
             else "proxy_unavailable" if isinstance(error, ProxyUnavailableError)
@@ -251,10 +285,7 @@ class DocumentIngestionWorker:
         )
         # Retry transient failures only while the total attempt budget remains.
         retry = failure.retryable and job.attempt_count < MAX_ATTEMPTS
-        if retry:
-            job.state, revision.ingestion_state = IngestionJobState.PENDING, RevisionIngestionState.PENDING
-        else:
-            job.state, revision.ingestion_state = IngestionJobState.FAILED, RevisionIngestionState.FAILED
+        job.state = IngestionJobState.PENDING if retry else IngestionJobState.FAILED
         job.error_code = failure.code
         job.updated_at = datetime.now(timezone.utc)
         self.session.commit()

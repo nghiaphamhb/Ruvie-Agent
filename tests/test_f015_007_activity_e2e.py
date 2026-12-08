@@ -10,9 +10,10 @@ import unittest
 from dataclasses import replace
 import uvicorn
 from sqlalchemy import select
-from ruvie.models import AccessGrant, AuditEvent, Document, Membership, User, UserLlmSettings
+from ruvie.models import AuditEvent, Document, Membership, User, UserLlmSettings
 from ruvie.services.auth import hash_password
 import test_f005_007_e2e as fixtures
+from document_fixtures import make_document
 
 class ActivityEndToEndTests(unittest.TestCase):
     @classmethod
@@ -43,12 +44,12 @@ class ActivityEndToEndTests(unittest.TestCase):
             target.system_role, target.is_active, target.password_hash = target_role, True, hash_password(password)
             db.add(User(id='gamma', email='gamma@example.test', display_name='Gamma',
                         system_role='user', is_active=True, password_hash=hash_password(password)))
-            db.add(Document(id='preserved-doc', project_id='project-beta', title='Preserved guide'))
+            db.add(make_document('preserved-doc', 'project-beta', 'Preserved guide'))
             db.add(UserLlmSettings(user_id='beta', selected_model_id=None))
             db.commit()
             target_hash = target.password_hash
             memberships = list(db.execute(select(Membership.__table__)))
-            grants = list(db.execute(select(AccessGrant.__table__)))
+
             documents = list(db.execute(select(Document.__table__)))
             settings = list(db.execute(select(UserLlmSettings.__table__)))
         with socket.socket() as reserved:
@@ -77,7 +78,6 @@ class ActivityEndToEndTests(unittest.TestCase):
                 self.assertEqual(target.password_hash, target_hash)
                 self.assertEqual(target.system_role, target_role)
                 self.assertEqual(list(db.execute(select(Membership.__table__))), memberships)
-                self.assertEqual(list(db.execute(select(AccessGrant.__table__))), grants)
                 self.assertEqual(list(db.execute(select(Document.__table__))), documents)
                 self.assertEqual(list(db.execute(select(UserLlmSettings.__table__))), settings)
                 events = list(db.scalars(select(AuditEvent).where(AuditEvent.resource_id == 'beta', AuditEvent.action.in_(['account.activate', 'account.deactivate']))))

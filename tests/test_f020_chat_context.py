@@ -82,13 +82,13 @@ class ContextSchemaTests(_HistoryFixture):
         from ruvie.models.chat import ChatAttemptContextSource
         self.db.add(self.attempt())
         self.db.flush()
-        self.db.add(ChatAttemptContextSource(attempt_id='attempt', document_id='deleted', revision_id='revision', chunk_id='chunk'))
+        self.db.add(ChatAttemptContextSource(attempt_id='attempt', document_id='deleted', chunk_id='chunk'))
         self.db.commit()
-        self.assertIsNotNone(self.db.get(ChatAttemptContextSource, ('attempt', 'deleted', 'revision', 'chunk')))
+        self.assertIsNotNone(self.db.get(ChatAttemptContextSource, ('attempt', 'deleted', 'chunk')))
         from ruvie.models.chat import ChatConversation
         self.db.delete(self.db.get(ChatConversation, 'chat'))
         self.db.commit()
-        self.assertIsNone(self.db.get(ChatAttemptContextSource, ('attempt', 'deleted', 'revision', 'chunk')))
+        self.assertIsNone(self.db.get(ChatAttemptContextSource, ('attempt', 'deleted', 'chunk')))
 
     def test_checkpoint_owner_constraint_rejects_cross_owner(self):
         from ruvie.models.chat import ChatContextCheckpoint
@@ -118,7 +118,7 @@ class ContextHistoryTests(_HistoryFixture):
         from ruvie.services.chat.conversations import ConversationService
         self.db.add(self.attempt(answer='Derived private content', state='completed', finished_at=datetime.now(timezone.utc)))
         self.db.flush()
-        self.db.add(ChatAttemptContextSource(attempt_id='attempt', document_id='missing', revision_id='revision', chunk_id='chunk'))
+        self.db.add(ChatAttemptContextSource(attempt_id='attempt', document_id='missing', chunk_id='chunk'))
         self.db.commit()
         turn = ConversationService(self.db).detail('owner', 'chat')['turns'][0]
         self.assertTrue(turn['content_unavailable'])
@@ -159,7 +159,7 @@ class ContextSnapshotTests(_HistoryFixture):
         from ruvie.models.chat import ChatAttemptContextSource
         self.db.add(self.attempt(answer='private', state='completed', finished_at=datetime.now(timezone.utc)))
         self.db.flush()
-        self.db.add(ChatAttemptContextSource(attempt_id='attempt', document_id='missing', revision_id='r', chunk_id='c'))
+        self.db.add(ChatAttemptContextSource(attempt_id='attempt', document_id='missing', chunk_id='c'))
         self.db.commit()
         snapshot = ConversationService(self.db).context_snapshot('owner', 'chat', 2, 1)
         self.assertEqual(snapshot.pairs, [])
@@ -357,7 +357,7 @@ class ContextRevalidationTests(_ContextRuntimeFixture):
         service, calls, retrieval = self.runtime()
         def retrieve(*args, **kwargs):
             if retrieval.call_count == 1:
-                self.db.add(ChatAttemptContextSource(attempt_id='attempt', document_id='missing', revision_id='r', chunk_id='c'))
+                self.db.add(ChatAttemptContextSource(attempt_id='attempt', document_id='missing', chunk_id='c'))
                 self.db.commit()
             return []
         retrieval.side_effect = retrieve
@@ -384,22 +384,21 @@ class ContextRevalidationTests(_ContextRuntimeFixture):
 
     def test_derived_answer_retains_source_without_current_retrieval_citation(self):
         from test_f004_005_chat import ChatTests
-        from ruvie.models import AccessGrant
+        from ruvie.models import Membership
         from ruvie.models.chat import ChatAttemptSource, ChatAttemptContextSource
         from ruvie.services.chat.conversations import ConversationService
         from sqlalchemy import select
         ChatTests._seed_documents(self)
-        self.db.add(AccessGrant(id='grant',resource_id='document-alpha',principal_id='owner'))
+        self.db.add(Membership(id='source-membership',project_id='project-alpha',user_id='owner'))
         self.complete_prior()
-        self.db.add(ChatAttemptSource(attempt_id='attempt',ordinal=1,document_id='document-alpha',
-            revision_id='revision-alpha',chunk_id='chunk-alpha',citation={}))
+        self.db.add(ChatAttemptSource(attempt_id='attempt',ordinal=1,document_id='document-alpha',chunk_id='chunk-alpha',citation={}))
         self.db.commit()
         service,calls,retrieval=self.runtime()
         events=list(service.start('owner','Next','transitive','model','chat'))
         self.assertEqual(events[-1].event,'completed')
         attempt_id=events[0].data['attempt_id']
         self.assertIsNotNone(self.db.scalar(select(ChatAttemptContextSource).where(ChatAttemptContextSource.attempt_id==attempt_id)))
-        self.db.delete(self.db.get(AccessGrant,'grant'));self.db.commit()
+        self.db.delete(self.db.get(Membership,'source-membership'));self.db.commit()
         turns=ConversationService(self.db).detail('owner','chat')['turns']
         self.assertTrue(turns[-1]['content_unavailable'])
         self.assertEqual((turns[-1]['answer'],turns[-1]['citations']),('',[]))
@@ -536,16 +535,16 @@ class PreparationFaultTests(_ContextRuntimeFixture):
 class InFlightAccessTests(_LongContextFixture):
     def revoke_during_internal_call(self,summary):
         from test_f004_005_chat import ChatTests
-        from ruvie.models import AccessGrant
+        from ruvie.models import Membership
         from ruvie.models.chat import ChatAttemptSource, ChatContextCheckpoint
         from ruvie.services.chat.conversations import ConversationService
         from unittest.mock import patch
         from sqlalchemy import select
         ChatTests._seed_documents(self)
-        self.db.add(AccessGrant(id='inflight-grant',resource_id='document-alpha',principal_id='owner'))
+        self.db.add(Membership(id='inflight-membership',project_id='project-alpha',user_id='owner'))
         if summary: self.seed_long_chat()
         else: self.complete_prior()
-        self.db.add(ChatAttemptSource(attempt_id='attempt',ordinal=1,document_id='document-alpha',revision_id='revision-alpha',chunk_id='chunk-alpha',citation={}))
+        self.db.add(ChatAttemptSource(attempt_id='attempt',ordinal=1,document_id='document-alpha',chunk_id='chunk-alpha',citation={}))
         self.db.commit()
         outputs=['STALE PRIVATE SUMMARY','Safe summary','{"query":"Next"}'] if summary else ['{"query":"STALE PRIVATE QUERY"}']
         service,calls,retrieval=self.runtime(answers=outputs)
@@ -554,7 +553,7 @@ class InFlightAccessTests(_LongContextFixture):
         def renew(instance,*args,**kwargs):
             nonlocal revoked
             if not revoked and any(c[0]=='internal' for c in calls):
-                self.db.delete(self.db.get(AccessGrant,'inflight-grant'));self.db.commit();revoked=True
+                self.db.delete(self.db.get(Membership,'inflight-membership'));self.db.commit();revoked=True
             return original(instance,*args,**kwargs)
         with patch.object(ConversationService,'persist',renew):
             events=list(service.start('owner','Next','revoke-inflight','model','chat'))
@@ -667,7 +666,7 @@ class ReadyRevalidationTests(_ContextRuntimeFixture):
         while True:
             event=next(events)
             if event.event=='context' and event.data['phase']=='ready': break
-        self.db.add(ChatAttemptContextSource(attempt_id='attempt',document_id='missing',revision_id='r',chunk_id='c'))
+        self.db.add(ChatAttemptContextSource(attempt_id='attempt',document_id='missing',chunk_id='c'))
         self.db.commit()
         remaining=list(events)
         self.assertEqual(remaining[-1].event,'completed')
@@ -693,18 +692,17 @@ class ErrorPersistenceFaultTests(_ContextRuntimeFixture):
 class ActualInputProvenanceTests(_LongContextFixture):
     def test_history_dropped_before_rewrite_and_generation_is_not_a_dependency(self):
         from test_f004_005_chat import ChatTests
-        from ruvie.models import AccessGrant
+        from ruvie.models import Membership
         from ruvie.models.chat import ChatGenerationAttempt, ChatAttemptSource, ChatAttemptContextSource
         from ruvie.services.chat.conversations import ConversationService
         from sqlalchemy import select
         ChatTests._seed_documents(self)
-        self.db.add(AccessGrant(id='unused-source-grant',resource_id='document-alpha',principal_id='owner'))
+        self.db.add(Membership(id='unused-source-membership',project_id='project-alpha',user_id='owner'))
         self.seed_long_chat()
         for ordinal in range(3,9):
             attempt=self.db.get(ChatGenerationAttempt,f'attempt{ordinal}')
             attempt.answer=('ONLY DROPPED SOURCE ' if ordinal==3 else '')+'a'*440
-        self.db.add(ChatAttemptSource(attempt_id='attempt3',ordinal=1,document_id='document-alpha',
-            revision_id='revision-alpha',chunk_id='chunk-alpha',citation={}))
+        self.db.add(ChatAttemptSource(attempt_id='attempt3',ordinal=1,document_id='document-alpha',chunk_id='chunk-alpha',citation={}))
         self.db.commit()
         service,calls,_=self.runtime(answers=['s'*700,'{"query":"Next"}'])
         events=list(service.start('owner','Next','actual-dependencies','model','chat'))
@@ -713,7 +711,7 @@ class ActualInputProvenanceTests(_LongContextFixture):
         linked=list(self.db.scalars(select(ChatAttemptContextSource).where(
             ChatAttemptContextSource.attempt_id==events[0].data['attempt_id'])))
         self.assertEqual(linked,[])
-        self.db.delete(self.db.get(AccessGrant,'unused-source-grant'));self.db.commit()
+        self.db.delete(self.db.get(Membership,'unused-source-membership'));self.db.commit()
         self.assertFalse(ConversationService(self.db).detail('owner','chat')['turns'][-1]['content_unavailable'])
 
 class FallbackContractTests(_LongContextFixture):

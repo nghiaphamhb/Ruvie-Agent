@@ -2,16 +2,14 @@
 
 from .base import Base
 from .auth import AuthSession, User
-from .projects import Membership, Project, Role, RoleCode
+from .projects import Membership, Project
 from .documents import (
+    MAX_DOCUMENT_BYTES,
     Document,
     DocumentChunk,
-    DocumentRevision,
     IngestionJob,
     IngestionJobState,
-    RevisionIngestionState,
 )
-from .access import AccessGrant
 from .audit import AuditEvent
 from .llm import OrganizationLlmSettings, UserLlmSettings
 from .embedding import OrganizationEmbeddingSettings
@@ -32,14 +30,10 @@ __all__ = [
     "OrganizationEmbeddingSettings",
     "Membership",
     "Project",
-    "Role",
-    "RoleCode",
     "Document",
     "DocumentChunk",
-    "DocumentRevision",
     "IngestionJob",
     "IngestionJobState",
-    "RevisionIngestionState",
-    "AccessGrant",
+    "MAX_DOCUMENT_BYTES",
     "AuditEvent",
 ]

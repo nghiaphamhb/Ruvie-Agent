@@ -15,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 
 import test_f005_007_e2e as fixtures
 from ruvie.contracts.admin import CreateAccountRequest
-from ruvie.models import AccessGrant, AuditEvent, AuthSession, Base, Document, Membership, User
+from ruvie.models import AuditEvent, AuthSession, Base, Document, Membership, User
 from ruvie.services.documents.access import DocumentAccessService
 from ruvie.services.audit import AuditEventWriter
 from ruvie.services.auth import AuthService, hash_password, verify_password
@@ -64,7 +64,6 @@ class AdminAccountServiceTests(AccountHelpers, unittest.TestCase):
             self.assertFalse(verify_password(PASSWORD.strip(), user.password_hash))
             self.assertEqual(fresh.query(AuthSession).count(), 1)
             self.assertEqual(fresh.query(Membership).count(), 0)
-            self.assertEqual(fresh.query(AccessGrant).count(), 0)
             event = fresh.scalar(select(AuditEvent))
             self.assertEqual(fresh.query(AuditEvent).count(), 1)
             self.assertEqual((event.actor_user_id, event.resource_id, event.resource_type,
@@ -313,7 +312,7 @@ class AdminAccountPostgresTests(AccountHelpers, unittest.TestCase):
             self.assertEqual((resolved.user.id, resolved.csrf_token), ("alpha", existing.csrf_token))
             self.assertEqual(db.query(AuthSession).count(), 1)
 
-    def test_both_new_roles_have_no_membership_or_private_document_access(self):
+    def test_new_users_have_no_memberships_and_only_admin_reads_private_documents(self):
         csrf, _ = self.fixture._login("alpha@example.test")
         uploaded = self.fixture._upload(csrf, "project-alpha", "Private", b"ADMIN_PRIVATE_GUIDE")
         self.assertEqual(uploaded.status_code, 202, uploaded.text)
@@ -323,8 +322,7 @@ class AdminAccountPostgresTests(AccountHelpers, unittest.TestCase):
                 created = self.admin.AdminAccountService(db).create_account("alpha", self.command(
                     email=f"new-{role}@example.test", system_role=role))
                 self.assertEqual(db.query(Membership).filter_by(user_id=created.user.id).count(), 0)
-                self.assertEqual(db.query(AccessGrant).filter_by(principal_id=created.user.id).count(), 0)
-                self.assertFalse(DocumentAccessService.can_read_document(db, created.user.id, document.id))
+                self.assertEqual(DocumentAccessService.can_read_document(db, created.user.id, document.id), role == "admin")
                 self.assertIsNotNone(AuthService(db).authenticate(created.user.email, PASSWORD))
 
 

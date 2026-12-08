@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy import select, text
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import DocumentChunk, DocumentRevision, IngestionJob
+from ruvie.models import Document, DocumentChunk, IngestionJob, IngestionJobState
 from ruvie.services.documents.citation import CitationBuilder
 
 READY_TEXT = b"COMPANY_HANDBOOK_SECRET: badges are collected at the front desk."
@@ -33,10 +33,12 @@ def citations_in(stream: str) -> list[dict]:
 
 
 class CitationBuilderTests(unittest.TestCase):
-    def test_missing_software_becomes_empty_string(self):
-        citation = CitationBuilder.build("d", "r", "c", 0, 0, 4, "T", "h", None, None)
-        self.assertEqual((citation.software, citation.software_version), ("", ""))
-        self.assertEqual(CitationBuilder.build("d", "r", "c", 0, 0, 4, "T", "h", "Revit", "2026").software, "Revit")
+    def test_citation_id_is_document_and_chunk_without_software(self):
+        citation = CitationBuilder.build("d", "c", 0, 0, 4, None, None, "T", "h").to_dict()
+        self.assertEqual(citation["citation_id"], "d:c")
+        self.assertEqual((citation["page_start"], citation["page_end"]), (None, None))
+        for removed in ("revision_id", "software", "software_version"):
+            self.assertNotIn(removed, citation)
 
 
 class CompanyIngestionTests(unittest.TestCase):
@@ -85,16 +87,15 @@ class CompanyIngestionTests(unittest.TestCase):
         self.run_worker_until_idle()
         self.assertEqual(self.status(document_id), {"document_id": document_id, "status": "ready", "error_code": None})
         with self.factory() as db:
-            revision = db.scalar(select(DocumentRevision).where(DocumentRevision.document_id == document_id))
             chunks = list(db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == document_id)))
             self.assertTrue(chunks)
             for chunk in chunks:
-                self.assertEqual((chunk.project_id, chunk.software, chunk.software_version), (None, None, None))
                 self.assertEqual(len(chunk.embedding), 1024)
-                self.assertEqual(chunk.document_revision_id, revision.id)
-            self.assertEqual((revision.embedding_dimension, revision.embedding_distance_metric), (1024, "cosine"))
-            job = db.scalar(select(IngestionJob).where(IngestionJob.document_revision_id == revision.id))
-            self.assertEqual((job.state.value, job.error_code), ("completed", None))
+                # Plain text has no pages.
+                self.assertEqual((chunk.page_start, chunk.page_end), (None, None))
+            self.assertEqual(db.get(Document, document_id).embedding_model_id, "baai/bge-m3")
+            job = db.scalar(select(IngestionJob).where(IngestionJob.document_id == document_id))
+            self.assertEqual((job.state, job.error_code), (IngestionJobState.READY, None))
 
     def test_unreadable_pdf_fails_with_safe_error_code(self):
         document_id = self.upload("Broken", b"%PDF-1.4 this is not a real pdf", "broken.pdf")
@@ -127,11 +128,13 @@ class CompanyIngestionTests(unittest.TestCase):
         self.assertEqual({c["document_id"] for c in citations}, {ready_id})
         self.assertNotIn(pending_id, response.text)
         for citation in citations:
-            # The frontend citation validator requires every text field to be a string.
-            for field in ("citation_id", "document_id", "revision_id", "chunk_id", "title",
-                          "source_hash", "software", "software_version"):
+            # The frontend citation validator requires these text fields and nullable pages.
+            for field in ("citation_id", "document_id", "chunk_id", "title", "source_hash"):
                 self.assertIsInstance(citation[field], str, field)
-            self.assertEqual((citation["software"], citation["software_version"]), ("", ""))
+            self.assertEqual(citation["citation_id"], f"{citation['document_id']}:{citation['chunk_id']}")
+            self.assertEqual((citation["page_start"], citation["page_end"]), (None, None))
+            for removed in ("revision_id", "software", "software_version"):
+                self.assertNotIn(removed, citation)
             self.assertEqual(citation["title"], "Handbook")
         for secret in ("blob", "file://"):
             self.assertNotIn(secret, response.text)
