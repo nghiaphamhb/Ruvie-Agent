@@ -121,7 +121,7 @@ class HistoryPair:
     attempt_id: str
     question: str
     answer: str
-    sources: frozenset[tuple[str, str, str]]
+    sources: frozenset[tuple[str, str]]
 
 
 @dataclass(frozen=True)
@@ -144,7 +144,7 @@ class PreparedContext:
     """Provider-ready messages and server-computed dependencies, never public prompts."""
     messages: list[dict[str, str]]
     hits: list
-    sources: frozenset[tuple[str, str, str]]
+    sources: frozenset[tuple[str, str]]
     metadata: dict
 
 
@@ -326,7 +326,7 @@ class ChatContextBuilder:
                 if sum(m['role'] == 'assistant' for m in messages) < len(recent):
                     flags.add('truncated')
                 for hit in selected:
-                    used_sources.add((hit.document_id, hit.citation.revision_id, hit.chunk_id))
+                    used_sources.add((hit.document_id, hit.chunk_id))
                 revalidate(used_sources)
                 return PreparedContext(messages, selected, frozenset(used_sources), dict(
                     prepared=True, policy_version=policy.version, target_ordinal=cutoff,

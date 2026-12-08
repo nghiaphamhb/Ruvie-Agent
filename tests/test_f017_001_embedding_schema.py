@@ -35,7 +35,8 @@ class EmbeddingSchemaTests(unittest.TestCase):
         import os,subprocess,sys
         environment={**os.environ,'DATABASE_URL':'postgresql+psycopg://offline:offline@localhost/offline'}
         result=subprocess.run([sys.executable,'-B','-m','alembic','-c','backend/alembic.ini',
-            'upgrade','0012_organization_llm_settings:head','--sql'],env=environment,capture_output=True,text=True)
+            # Only the F017 migration; BE023 0020 moves file columns between document tables.
+            'upgrade','0012_organization_llm_settings:0013_org_embedding_settings','--sql'],env=environment,capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('CREATE TABLE organization_embedding_settings',result.stdout)
         self.assertIn('INSERT INTO organization_embedding_settings (id) VALUES (1)',result.stdout)

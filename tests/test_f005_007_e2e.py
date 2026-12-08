@@ -15,6 +15,7 @@ from uuid import uuid4
 import unittest
 from unittest.mock import patch
 
+import httpx
 import psycopg
 from alembic import command
 from alembic.config import Config
@@ -33,8 +34,9 @@ from ruvie.config import (
     LlmProviderSettings,
     Settings,
 )
-from ruvie.models import DocumentChunk, DocumentRevision, IngestionJob, Membership, Project, Role, RoleCode, User
+from ruvie.models import Document, DocumentChunk, IngestionJob, Membership, Project, User
 from ruvie.services.documents.ingestion import DocumentIngestionWorker
+from ruvie.services.documents.upload import DocumentUploadService, DocumentUploadRequest, UploadTarget
 from ruvie.services.auth import hash_password
 from ruvie.models import OrganizationLlmSettings, OrganizationEmbeddingSettings
 from ruvie.services.ai.secrets import LlmSecretStore
@@ -95,6 +97,11 @@ def shared_postgres() -> tuple[str, str, int]:
     The container is started on first use and force-removed when the process
     exits. Tests isolate themselves with one database each, never by container.
 
+    The data directory is a tmpfs and durability is turned off (``fsync``,
+    ``synchronous_commit``, ``full_page_writes``). The container is disposable,
+    so losing data on a crash is acceptable; with durability on, Docker Desktop
+    makes each per-test ``CREATE``/``DROP DATABASE`` take about a second.
+
     Returns:
         The Docker executable, the container ID and the mapped host port.
 
@@ -112,9 +119,11 @@ def shared_postgres() -> tuple[str, str, int]:
         started = subprocess.run(
             [docker, "run", "--detach", "--rm", "--name", name,
              "--publish", "127.0.0.1::5432",
+             "--tmpfs", "/var/lib/postgresql/data:rw",
              "--env", f"POSTGRES_USER={POSTGRES_USER}",
              "--env", f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}",
-             "--env", f"POSTGRES_DB={POSTGRES_USER}", POSTGRES_IMAGE],
+             "--env", f"POSTGRES_DB={POSTGRES_USER}", POSTGRES_IMAGE,
+             "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"],
             capture_output=True, text=True, timeout=90,
         )
         if started.returncode != 0:
@@ -178,7 +187,9 @@ def create_migrated_database(prefix: str = "e2e") -> str:
 
     The schema is copied from a template migrated once per process, which is
     equivalent to migrating an empty database but much faster. Tests that
-    exercise migrations still run Alembic against their own copy.
+    exercise migrations still run Alembic against their own copy. ``FILE_COPY``
+    is faster than the default ``WAL_LOG`` strategy for this small template on
+    the tmpfs, durability-off container.
 
     Args:
         prefix: Leading part of the generated database name.
@@ -190,7 +201,7 @@ def create_migrated_database(prefix: str = "e2e") -> str:
     template = _migrated_template(port)
     name = f"{prefix}_{uuid4().hex[:12]}"
     with _admin_connection(port) as admin:
-        admin.execute(f'CREATE DATABASE "{name}" TEMPLATE "{template}"')
+        admin.execute(f'CREATE DATABASE "{name}" TEMPLATE "{template}" STRATEGY FILE_COPY')
     return name
 
 
@@ -404,14 +415,13 @@ class F005007EndToEndTests(unittest.TestCase):
             session.add_all((
                 User(id="alpha", email="alpha@example.test", display_name="Alpha", password_hash=hash_password(TEST_PASSWORD)),
                 User(id="beta", email="beta@example.test", display_name="Beta", password_hash=hash_password(TEST_PASSWORD)),
-                Role(id="role-bim", code=RoleCode.BIM_CAD_SPECIALIST),
                 Project(id="project-alpha", code="alpha", name="Alpha project"),
                 Project(id="project-beta", code="beta", name="Beta project"),
             ))
             session.commit()
             session.add_all((
-                Membership(id="membership-alpha", user_id="alpha", project_id="project-alpha", role_id="role-bim"),
-                Membership(id="membership-beta", user_id="beta", project_id="project-beta", role_id="role-bim"),
+                Membership(id="membership-alpha", user_id="alpha", project_id="project-alpha"),
+                Membership(id="membership-beta", user_id="beta", project_id="project-beta"),
             ))
             session.commit()
 
@@ -442,15 +452,40 @@ class F005007EndToEndTests(unittest.TestCase):
         self.client.cookies.set("ruvie_session", token, domain="f005.test", path="/")
 
     def _upload(self, csrf_token: str, project_id: str, title: str, content: bytes):
-        return self.client.post(
-            "/documents/upload",
-            headers={"Origin": ORIGIN, "X-CSRF-Token": csrf_token},
-            data={
-                "project_id": project_id, "title": title,
-                "software": "Revit", "software_version": "2026",
-            },
-            files={"file": ("guide.txt", content, "text/plain")},
-        )
+        """Seed a project upload through the service, then restore the reader's role.
+
+        Temporarily grant the fixture actor admin rights only during data setup.
+        Preserve existing callers' receipt fields without calling a removed route.
+
+        Args:
+            csrf_token: Compatibility parameter retained for existing fixture callers.
+            project_id: Existing project that receives the new document.
+            title: Display title to pass to the upload service.
+            content: Immutable source bytes to store for ingestion.
+
+        Returns:
+            A test-only response containing document and job identifiers.
+        """
+        del csrf_token
+        actor_id = self.client.get("/auth/session").json()["user"]["id"]
+        with self.client.app.state.session_factory() as session:
+            actor = session.get(User, actor_id)
+            original_role = actor.system_role
+            actor.system_role = "admin"
+            session.commit()
+            try:
+                view = DocumentUploadService(
+                    session, self.client.app.state.blob_store, self.settings.embedding_profile,
+                ).upload(DocumentUploadRequest(
+                    actor_id, UploadTarget.project(project_id), str(uuid4()), title, "guide.txt", content,
+                ))
+                job = session.scalar(select(IngestionJob).where(IngestionJob.document_id == view.document_id))
+                receipt = {"document_id": view.document_id, "job_id": job.id, "status": view.status}
+            finally:
+                session.rollback()
+                session.get(User, actor_id).system_role = original_role
+                session.commit()
+        return httpx.Response(202, json=receipt)
 
     def _run_worker_once(self) -> str | None:
         factory = self.client.app.state.session_factory
@@ -474,23 +509,20 @@ class F005007EndToEndTests(unittest.TestCase):
         )
         self.assertEqual(alpha_upload.status_code, 202, alpha_upload.text)
         self.assertEqual(beta_upload.status_code, 202, beta_upload.text)
-        alpha_revision = alpha_upload.json()["revision_id"]
-        beta_revision = beta_upload.json()["revision_id"]
+        alpha_document_id = alpha_upload.json()["document_id"]
+        beta_document_id = beta_upload.json()["document_id"]
 
         self.assertEqual(
             {self._run_worker_once(), self._run_worker_once()},
             {alpha_upload.json()["job_id"], beta_upload.json()["job_id"]},
         )
         self._use_session(alpha_token)
-        alpha_status = self.client.get(f"/documents/revisions/{alpha_revision}/status").json()
         with self.client.app.state.session_factory() as session:
             alpha_job = session.get(IngestionJob, alpha_upload.json()["job_id"])
-            worker_diagnostic = (alpha_job.state.value, alpha_job.error_code, alpha_job.attempt_count)
-        self.assertEqual(alpha_status["status"], "ready", (worker_diagnostic, self.provider_state.embedding_inputs))
-        self._use_session(beta_token)
-        self.assertEqual(self.client.get(f"/documents/revisions/{beta_revision}/status").json()["status"], "ready")
-        self._use_session(alpha_token)
-        self.assertEqual(self.client.get(f"/documents/revisions/{beta_revision}/status").status_code, 404)
+            diagnostic = (alpha_job.state.value, alpha_job.error_code, alpha_job.attempt_count)
+            self.assertEqual(alpha_job.state.value, "ready", (diagnostic, self.provider_state.embedding_inputs))
+            beta_job = session.get(IngestionJob, beta_upload.json()["job_id"])
+            self.assertEqual(beta_job.state.value, "ready")
 
         response = self.client.post("/chat", headers={"Origin": ORIGIN, "X-CSRF-Token": alpha_csrf}, json={"request_id": str(uuid4()), "message": "Where do I install the plugin?"})
         self.assertEqual(response.status_code, 200, response.text)
@@ -502,7 +534,7 @@ class F005007EndToEndTests(unittest.TestCase):
         beta_document_id = beta_upload.json()["document_id"]
         self.assertIn(alpha_document_id, response.text)
         self.assertNotIn(beta_document_id, response.text)
-        self.assertIn(alpha_revision, response.text)
+        self.assertNotIn("revision_id", response.text)
         alpha_prompt = str(self.provider_state.prompts[-1])
         self.assertIn("ALPHA_PRIVATE_GUIDE", alpha_prompt)
         self.assertNotIn("BETA_PRIVATE_GUIDE", alpha_prompt)
@@ -514,12 +546,10 @@ class F005007EndToEndTests(unittest.TestCase):
         self.assertNotIn("BETA_PRIVATE_GUIDE", retrieved.text)
 
         with self.client.app.state.session_factory() as session:
-            alpha_revision_row = session.get(DocumentRevision, alpha_revision)
-            alpha_chunk = session.scalar(select(DocumentChunk).where(DocumentChunk.document_revision_id == alpha_revision))
-            self.assertEqual(alpha_revision_row.ingestion_state.value, "ready")
+            alpha_document = session.get(Document, alpha_document_id)
+            alpha_chunk = session.scalar(select(DocumentChunk).where(DocumentChunk.document_id == alpha_document_id))
             self.assertIn(alpha_chunk.id, response.text)
-            self.assertIn(alpha_chunk.content_hash, response.text)
-            self.assertIsNotNone(session.scalar(select(Role).where(Role.code == RoleCode.BIM_CAD_SPECIALIST)))
+            self.assertIn(alpha_document.content_hash, response.text)
             self.assertIsNotNone(session.get(IngestionJob, alpha_upload.json()["job_id"]))
 
     def test_chat_hides_llm_http_failure_and_preserves_provider_credentials(self) -> None:
@@ -544,12 +574,9 @@ class F005007EndToEndTests(unittest.TestCase):
         self.provider_state.embedding_status = 503
 
         self.assertEqual(self._run_worker_once(), uploaded.json()["job_id"])
-        status = self.client.get(f"/documents/revisions/{uploaded.json()['revision_id']}/status")
-
-        self.assertEqual(status.status_code, 200)
-        self.assertEqual(status.json()["status"], "pending")
         with self.client.app.state.session_factory() as session:
             job = session.get(IngestionJob, uploaded.json()["job_id"])
+            self.assertEqual(job.state.value, "pending")
             self.assertEqual(job.error_code, "provider_unavailable")
             self.assertEqual(job.attempt_count, 1)
 

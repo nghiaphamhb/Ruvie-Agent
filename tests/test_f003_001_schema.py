@@ -19,19 +19,37 @@ class IngestionSchemaTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.engine.dispose()
 
-    def test_revision_schema_does_not_require_provider_model_version(self) -> None:
-        revision = Base.metadata.tables["document_revisions"]
-        self.assertNotIn("embedding_model_version", revision.c)
+    def test_document_schema_does_not_require_provider_model_version(self) -> None:
+        self.assertNotIn("document_revisions", Base.metadata.tables)
+        self.assertNotIn("embedding_model_version", Base.metadata.tables["documents"].c)
 
-    def test_chunk_ordinal_is_unique_and_offsets_are_valid_per_revision(self) -> None:
+    def test_chunk_ordinal_is_unique_and_offsets_and_pages_are_valid_per_document(self) -> None:
         self.assertIn("document_chunks", Base.metadata.tables)
         Base.metadata.create_all(self.engine)
 
         chunks = Base.metadata.tables["document_chunks"]
-        self.assertTrue(
-            any(constraint.name == "uq_document_chunk_revision_ordinal" for constraint in chunks.constraints)
+        names = {constraint.name for constraint in chunks.constraints}
+        self.assertLessEqual(
+            {"uq_document_chunk_document_ordinal", "ck_document_chunk_offsets", "ck_document_chunk_pages"}, names
         )
-        self.assertTrue(any(constraint.name == "ck_document_chunk_offsets" for constraint in chunks.constraints))
+
+    def test_chunks_and_jobs_follow_their_document_only(self) -> None:
+        """Replace the old chunk/revision project check: scope now lives only on the document."""
+        chunks = Base.metadata.tables["document_chunks"]
+        jobs = Base.metadata.tables["ingestion_jobs"]
+        for column in ("project_id", "scope", "document_revision_id", "software", "software_version"):
+            self.assertNotIn(column, chunks.c)
+            self.assertNotIn(column, jobs.c)
+        for table, name in ((chunks, "fk_document_chunks_document_id"), (jobs, "fk_ingestion_jobs_document_id")):
+            with self.subTest(table=table.name):
+                keys = {key.name: key for key in table.foreign_key_constraints}
+                self.assertEqual([column.name for column in keys[name].columns], ["document_id"])
+                self.assertEqual(keys[name].referred_table.name, "documents")
+                self.assertEqual(keys[name].ondelete, "CASCADE")
+                self.assertFalse(table.c.document_id.nullable)
+        unique = {constraint.name: [column.name for column in constraint.columns]
+                  for constraint in jobs.constraints if constraint.name == "uq_ingestion_job_document"}
+        self.assertEqual(unique, {"uq_ingestion_job_document": ["document_id"]})
 
 
 if __name__ == "__main__":

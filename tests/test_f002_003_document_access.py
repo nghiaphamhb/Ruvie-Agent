@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import sys
 from pathlib import Path
 import unittest
@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from ruvie.services.documents.access import DocumentAccessService
-from ruvie.models import AccessGrant, Base, Document, Membership, Project, Role, RoleCode, User
+from ruvie.models import Base, Document, Membership, Project, User
+from document_fixtures import make_document
 
 
 class DocumentAccessTests(unittest.TestCase):
@@ -25,8 +26,6 @@ class DocumentAccessTests(unittest.TestCase):
             session.add_all(
                 (
                     User(id="user-alpha", email="alpha@example.com", display_name="Alpha user"),
-                    Role(id="role-bim", code=RoleCode.BIM_CAD_SPECIALIST),
-                    Role(id="role-developer", code=RoleCode.DEVELOPER),
                     Project(id="project-alpha", code="alpha", name="Project Alpha"),
                     Project(id="project-beta", code="beta", name="Project Beta"),
                 )
@@ -37,35 +36,14 @@ class DocumentAccessTests(unittest.TestCase):
                     id="membership-alpha",
                     user_id="user-alpha",
                     project_id="project-alpha",
-                    role_id="role-bim",
                 )
             )
             session.add_all(
                 (
-                    Document(
-                        id="alpha-readable",
-                        project_id="project-alpha",
-                        title="Alpha BIM guide",
-                        allowed_role_codes=[RoleCode.BIM_CAD_SPECIALIST.value],
-                    ),
-                    Document(
-                        id="alpha-developer-only",
-                        project_id="project-alpha",
-                        title="Alpha developer guide",
-                        allowed_role_codes=[RoleCode.DEVELOPER.value],
-                    ),
-                    Document(
-                        id="beta-expired-grant",
-                        project_id="project-beta",
-                        title="Beta expired grant",
-                        allowed_role_codes=[RoleCode.BIM_CAD_SPECIALIST.value],
-                    ),
-                    Document(
-                        id="beta-active-grant",
-                        project_id="project-beta",
-                        title="Beta active grant",
-                        allowed_role_codes=[RoleCode.BIM_CAD_SPECIALIST.value],
-                    ),
+                    make_document("alpha-readable", "project-alpha", "Alpha guide"),
+                    make_document("alpha-second", "project-alpha", "Second Alpha guide"),
+                    make_document("beta-first", "project-beta", "First Beta guide"),
+                    make_document("beta-second", "project-beta", "Second Beta guide"),
                 )
             )
             session.commit()
@@ -77,42 +55,17 @@ class DocumentAccessTests(unittest.TestCase):
         statement = DocumentAccessService.readable_documents_statement(session, "user-alpha", at=self.now)
         return [document.id for document in session.scalars(statement.order_by(Document.id))]
 
-    def test_membership_and_matching_role_limit_documents_to_the_project(self) -> None:
+    def test_membership_reads_every_document_of_its_project(self) -> None:
         with Session(self.engine) as session:
-            self.assertEqual(self.readable_document_ids(session), ["alpha-readable"])
-            self.assertFalse(
-                DocumentAccessService.can_read_document(session, "user-alpha", "beta-active-grant", at=self.now)
-            )
+            self.assertEqual(self.readable_document_ids(session), ["alpha-readable", "alpha-second"])
+            self.assertFalse(DocumentAccessService.can_read_document(session, "user-alpha", "beta-second", at=self.now))
 
-    def test_only_a_nonexpired_direct_grant_expands_document_access(self) -> None:
+    def test_membership_revocation_immediately_removes_project_access(self) -> None:
         with Session(self.engine) as session:
-            session.add(
-                AccessGrant(
-                    id="grant-expired",
-                    resource_type="document",
-                    resource_id="beta-expired-grant",
-                    principal_type="user",
-                    principal_id="user-alpha",
-                    permission="read",
-                    expires_at=self.now - timedelta(seconds=1),
-                )
-            )
+            self.assertEqual(self.readable_document_ids(session), ["alpha-readable", "alpha-second"])
+            session.delete(session.get(Membership, "membership-alpha"))
             session.commit()
-            self.assertEqual(self.readable_document_ids(session), ["alpha-readable"])
-
-            session.add(
-                AccessGrant(
-                    id="grant-active",
-                    resource_type="document",
-                    resource_id="beta-active-grant",
-                    principal_type="user",
-                    principal_id="user-alpha",
-                    permission="read",
-                    expires_at=self.now + timedelta(seconds=1),
-                )
-            )
-            session.commit()
-            self.assertEqual(self.readable_document_ids(session), ["alpha-readable", "beta-active-grant"])
+            self.assertEqual(self.readable_document_ids(session), [])
 
 
 if __name__ == "__main__":

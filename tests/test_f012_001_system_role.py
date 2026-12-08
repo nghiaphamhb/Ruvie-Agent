@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AccessGrant, Document, User, UserLlmSettings
+from ruvie.models import AuditEvent, User, UserLlmSettings
+from document_fixtures import make_document
 from ruvie.services.documents.access import DocumentAccessService
 
 
@@ -104,45 +105,53 @@ class SystemRolePostgresTests(unittest.TestCase):
         self.factory = self.fixture.client.app.state.session_factory
         self.engine = self.fixture.client.app.state.engine
 
-    def snapshot_without_system_role(self):
-        """Compare revision-0009 fields; later role/presence columns are intentionally removed."""
+    def snapshot_without_system_role(self, *, revisions=True):
+        """Compare revision-0009 fields; later role/presence columns are intentionally removed.
+
+        Args:
+            revisions: Whether ``document_revisions`` exists, which is true before BE023 0020.
+        """
         tables = (
-            "users", "auth_sessions", "projects", "roles", "memberships", "access_grants",
-            "documents", "document_revisions", "document_chunks", "ingestion_jobs",
-            "audit_events", "user_llm_settings",
+            "users", "auth_sessions", "projects", "memberships",
+            "documents", *(("document_revisions",) if revisions else ()), "document_chunks",
+            "ingestion_jobs", "audit_events", "user_llm_settings",
         )
         with self.engine.connect() as db:
             return {
                 table: list(db.execute(text(
                     "SELECT to_jsonb(entry) - 'system_role' - 'last_active_at' - 'last_seen_at' - 'base_url' - 'api_key' - 'models' "
-                    "- 'scope' - 'updated_at' - 'original_filename' - 'upload_request_id' FROM " + table + " AS entry "
+                    "- 'scope' - 'updated_at' - 'original_filename' - 'upload_request_id' - 'role_id' - 'allowed_role_codes' - 'document_type' - 'status' FROM " + table + " AS entry "
                     "ORDER BY " + ("user_id" if table == "user_llm_settings" else "id")
                 )).scalars())
                 for table in tables
             }
 
     def test_upgrade_downgrade_preserve_legacy_data_and_do_not_promote_users(self):
-        csrf, _ = self.fixture._login("alpha@example.test")
-        uploaded = self.fixture._upload(
-            csrf, "project-alpha", "Role migration guide", b"Migration preserves private content."
-        )
-        self.assertEqual(uploaded.status_code, 202, uploaded.text)
-        self.fixture._run_worker_once()
+        from test_f002_005_audit_events import seed_ready_chunks
+
+        self.fixture._login("alpha@example.test")
         with self.factory() as db:
-            document = db.scalar(select(Document))
-            db.add(AccessGrant(id="migration-grant", resource_id=document.id, principal_id="beta"))
+            db.add(make_document("migration-document", "project-alpha", "Role migration guide"))
+            db.commit()
+            seed_ready_chunks(db)
+            db.add(AuditEvent(id="migration-upload-audit", actor_user_id="alpha", action="document.upload",
+                              resource_type="document", resource_id="migration-document",
+                              project_id="project-alpha", outcome="allow", reason="document_created"))
             db.add(UserLlmSettings(user_id="alpha", selected_model_id="server-model"))
             beta = db.get(User, "beta")
             beta.system_role = "admin"
             beta.is_active = False
             db.commit()
-        expected = self.snapshot_without_system_role()
+        expected_head = self.snapshot_without_system_role(revisions=False)
         config = Config(str(ROOT / "backend/alembic.ini"))
         with patch.dict(os.environ, {"DATABASE_URL": self.fixture.database_url}):
             command.downgrade(config, "0009_users_email_lower_unique")
             self.assertNotIn("system_role", {
                 column["name"] for column in inspect(self.engine).get_columns("users")
             })
+            expected = self.snapshot_without_system_role()
+            # Before BE023 0020 the revision tables still hold the same legacy values.
+            command.upgrade(config, "0019_document_access_simplify")
             self.assertEqual(self.snapshot_without_system_role(), expected)
             command.upgrade(config, "head")
             self.assertIn("last_active_at", {
@@ -151,7 +160,7 @@ class SystemRolePostgresTests(unittest.TestCase):
             self.assertIn("last_seen_at", {
                 column["name"] for column in inspect(self.engine).get_columns("auth_sessions")
             })
-            self.assertEqual(self.snapshot_without_system_role(), expected)
+            self.assertEqual(self.snapshot_without_system_role(revisions=False), expected_head)
             with self.factory() as db:
                 self.assertEqual(
                     list(db.execute(select(User.id, User.system_role).order_by(User.id))),
@@ -167,7 +176,7 @@ class SystemRolePostgresTests(unittest.TestCase):
                 ))
             command.downgrade(config, "0009_users_email_lower_unique")
             command.upgrade(config, "head")
-            self.assertEqual(self.snapshot_without_system_role(), expected)
+            self.assertEqual(self.snapshot_without_system_role(revisions=False), expected_head)
 
     def test_postgres_enforces_default_non_null_and_supported_roles(self):
         columns = {column["name"]: column for column in inspect(self.engine).get_columns("users")}
@@ -197,17 +206,13 @@ class SystemRolePostgresTests(unittest.TestCase):
                         "VALUES ('invalid', 'invalid@example.test', 'Invalid', :role)"
                     ), {"role": role})
 
-    def test_admin_role_does_not_bypass_project_or_document_permissions(self):
+    def test_active_admin_reads_project_documents_without_membership(self):
         with self.factory() as db:
             db.add(User(id="administrator", email="admin@example.test", display_name="Admin",
                         system_role="admin"))
-            db.add(Document(id="restricted", project_id="project-alpha", title="Restricted",
-                            allowed_role_codes=["BIM_CAD_SPECIALIST"]))
+            db.add(make_document("restricted", "project-alpha", "Restricted"))
             db.commit()
             self.assertTrue(DocumentAccessService.can_read_document(db, "alpha", "restricted"))
-            self.assertFalse(DocumentAccessService.can_read_document(db, "administrator", "restricted"))
-            db.add(AccessGrant(id="explicit-grant", resource_id="restricted", principal_id="administrator"))
-            db.commit()
             self.assertTrue(DocumentAccessService.can_read_document(db, "administrator", "restricted"))
             self.assertFalse(DocumentAccessService.can_read_document(db, "beta", "restricted"))
 

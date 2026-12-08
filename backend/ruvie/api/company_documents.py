@@ -24,12 +24,13 @@ from ruvie.services.documents.company_library import (
 )
 from ruvie.dependencies import get_authenticated_user_id, get_blob_store, get_session, get_settings
 from ruvie.services.accounts import AdminAccountService, AdminRequired, AuthenticationRequired
-from ruvie.services.documents.company_upload import (
-    MAX_COMPANY_DOCUMENT_BYTES,
-    CompanyDocumentUploadService,
-    CompanyDocumentView,
-    CompanyUploadError,
-    CompanyUploadRequest,
+from ruvie.services.documents.library_view import CompanyDocumentView
+from ruvie.services.documents.upload import (
+    MAX_DOCUMENT_BYTES,
+    DocumentUploadError,
+    DocumentUploadRequest,
+    DocumentUploadService,
+    UploadTarget,
 )
 
 # Room for the multipart boundary and the small text fields around the file.
@@ -56,7 +57,7 @@ class CompanyDocumentsRoute(APIRoute):
                 response = _error(401, "authentication_required")
             except AdminRequired:
                 response = _error(403, "admin_required")
-            except (CompanyUploadError, CompanyLibraryRequestError) as error:
+            except (DocumentUploadError, CompanyLibraryRequestError) as error:
                 response = _error(422, error.code)
             except RequestValidationError:
                 response = _error(422, "validation_error")
@@ -97,26 +98,26 @@ async def _read_form(request: Request) -> tuple[str | None, str | None, str | No
     """Read ``request_id``, ``title`` and at most one ``file`` without trusting its type.
 
     Raises:
-        CompanyUploadError: ``file_too_large`` when the request or file is over the
+        DocumentUploadError: ``file_too_large`` when the request or file is over the
             limit, ``validation_error`` when the body is not usable multipart data.
     """
     declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > MAX_COMPANY_DOCUMENT_BYTES + _MULTIPART_OVERHEAD_BYTES:
-        raise CompanyUploadError("file_too_large")
+    if declared.isdigit() and int(declared) > MAX_DOCUMENT_BYTES + _MULTIPART_OVERHEAD_BYTES:
+        raise DocumentUploadError("file_too_large")
     try:
         form = await request.form(max_files=1, max_fields=8)
     except Exception:
-        raise CompanyUploadError("validation_error") from None
+        raise DocumentUploadError("validation_error") from None
     try:
         request_id, title, file = form.get("request_id"), form.get("title"), form.get("file")
         if (request_id is not None and not isinstance(request_id, str)) or (
             title is not None and not isinstance(title, str)
         ):
-            raise CompanyUploadError("validation_error")
+            raise DocumentUploadError("validation_error")
         if not isinstance(file, UploadFile):
             return request_id, title, None, None
         # One extra byte shows an oversized file without reading all of it.
-        content = await file.read(MAX_COMPANY_DOCUMENT_BYTES + 1)
+        content = await file.read(MAX_DOCUMENT_BYTES + 1)
         return request_id, title, file.filename, content
     finally:
         await form.close()
@@ -138,9 +139,10 @@ async def upload_company_document(
     AdminAccountService(session).require_admin(user_id)
     session.rollback()  # End the read transaction before the potentially slow body read.
     request_id, title, filename, content = await _read_form(request)
-    service = CompanyDocumentUploadService(session, blob_store, settings.embedding_profile)
+    service = DocumentUploadService(session, blob_store, settings.embedding_profile)
     view = await run_in_threadpool(
-        service.upload, CompanyUploadRequest(user_id, request_id, title, filename, content)
+        service.upload,
+        DocumentUploadRequest(user_id, UploadTarget.company(), request_id, title, filename, content),
     )
     return CompanyDocumentUploadReceipt(request_id=request_id or "", document=to_company_document(view))
 

@@ -29,15 +29,14 @@ export const catalog = {
 export const citation = {
   citation_id: 'c',
   document_id: 'd',
-  revision_id: 'r',
   chunk_id: 'ch',
   ordinal: 1,
   start_offset: 0,
   end_offset: 8,
   title: 'Guide',
   source_hash: 'hash',
-  software: 'CAD',
-  software_version: '1',
+  page_start: null,
+  page_end: null,
 };
 export const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });

@@ -1,4 +1,7 @@
+import hashlib
 import json
+from types import SimpleNamespace
+from uuid import uuid4
 import sys
 import threading
 import time
@@ -19,12 +22,8 @@ sys.path.insert(0, str(ROOT / "backend"))
 from ruvie.adapters.embedding import OpenAICompatibleQueryEmbedder
 from ruvie.config import EmbeddingProfile, EmbeddingProviderSettings
 from ruvie.services.documents.ingestion import DocumentIngestionWorker
-from ruvie.services.documents.upload import DocumentUploadService, UploadRequest
 from ruvie.adapters.blob_storage import LocalBlobStore
-from ruvie.models import (
-    Base, DocumentChunk, DocumentRevision, IngestionJob, IngestionJobState,
-    Membership, Project, RevisionIngestionState, Role, RoleCode, User,
-)
+from ruvie.models import Base, Document, DocumentChunk, IngestionJob, IngestionJobState, Membership, Project, User
 from ruvie.worker_cli import run_worker_loop
 
 
@@ -49,11 +48,10 @@ class F005004IngestionTests(unittest.TestCase):
         with Session(self.engine) as db:
             db.add_all((
                 User(id="user-1", email="member@example.test", display_name="Member"),
-                Role(id="role-1", code=RoleCode.BIM_CAD_SPECIALIST),
                 Project(id="project-1", code="alpha", name="Alpha"),
             ))
             db.commit()
-            db.add(Membership(id="membership-1", user_id="user-1", project_id="project-1", role_id="role-1"))
+            db.add(Membership(id="membership-1", user_id="user-1", project_id="project-1"))
             db.commit()
         self.directory = TemporaryDirectory()
         self.blobs = LocalBlobStore(Path(self.directory.name))
@@ -63,11 +61,22 @@ class F005004IngestionTests(unittest.TestCase):
         self.engine.dispose()
 
     def upload(self, content=b"abcdefghijk", *, filename="alpha.txt", mime_type="text/plain"):
+        """Seed immutable input directly so worker tests can include malformed bytes."""
+        document_id, job_id = str(uuid4()), str(uuid4())
+        uri = self.blobs.put(key=f"projects/project-1/documents/{document_id}",
+                             content=content, mime_type=mime_type)
         with Session(self.engine) as db:
-            return DocumentUploadService(db, self.blobs, self.profile).create_revision(
-                UploadRequest("user-1", "project-1", "Alpha doc", filename, content,
-                              mime_type, "Revit", "2026")
-            )
+            db.add(Document(
+                id=document_id, project_id="project-1", title="Alpha doc",
+                uploaded_by_user_id="user-1", original_filename=filename,
+                content_hash=hashlib.sha256(content).hexdigest(), blob_uri=uri,
+                mime_type=mime_type, size_bytes=len(content),
+                embedding_model_id=self.profile.model_id,
+            ))
+            db.flush()
+            db.add(IngestionJob(id=job_id, document_id=document_id))
+            db.commit()
+        return SimpleNamespace(document_id=document_id, job_id=job_id)
 
     def worker(self, embedder):
         return DocumentIngestionWorker(Session(self.engine), self.blobs, embedder, self.profile, chunk_size=8, chunk_overlap=2)
@@ -93,10 +102,8 @@ class F005004IngestionTests(unittest.TestCase):
         self.assertEqual(worker.run_next(), uploaded.job_id)
         with Session(self.engine) as db:
             job = db.get(IngestionJob, uploaded.job_id)
-            revision = db.get(DocumentRevision, uploaded.revision_id)
-            chunks = db.scalars(select(DocumentChunk).where(DocumentChunk.document_revision_id == uploaded.revision_id)).all()
-            self.assertEqual((job.state, job.attempt_count), (IngestionJobState.COMPLETED, 2))
-            self.assertEqual(revision.ingestion_state, RevisionIngestionState.READY)
+            chunks = db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == uploaded.document_id)).all()
+            self.assertEqual((job.state, job.attempt_count), (IngestionJobState.READY, 2))
             self.assertEqual([chunk.ordinal for chunk in chunks], [0, 1])
 
     def test_provider_failure_stops_after_three_total_attempts(self):
@@ -111,15 +118,12 @@ class F005004IngestionTests(unittest.TestCase):
         self.assertIsNone(worker.run_next())
         with Session(self.engine) as db:
             job = db.get(IngestionJob, uploaded.job_id)
-            revision = db.get(DocumentRevision, uploaded.revision_id)
             self.assertEqual((job.state, job.attempt_count), (IngestionJobState.FAILED, 3))
-            self.assertEqual(revision.ingestion_state, RevisionIngestionState.FAILED)
 
     def test_stale_running_job_is_recovered_and_retry_backoff_is_applied(self):
         uploaded = self.upload()
         with Session(self.engine) as db:
             job = db.get(IngestionJob, uploaded.job_id)
-            revision = db.get(DocumentRevision, uploaded.revision_id)
             job.state = IngestionJobState.RUNNING
             job.attempt_count = 1
             job.updated_at = datetime.now(timezone.utc) - timedelta(minutes=6)
@@ -137,22 +141,18 @@ class F005004IngestionTests(unittest.TestCase):
         uploaded = self.upload()
         with Session(self.engine) as db:
             job = db.get(IngestionJob, uploaded.job_id)
-            revision = db.get(DocumentRevision, uploaded.revision_id)
             job.state = IngestionJobState.RUNNING
             job.attempt_count = 3
             job.updated_at = datetime.now(timezone.utc) - timedelta(minutes=6)
             db.add(DocumentChunk(
-                id="partial", document_revision_id=uploaded.revision_id,
-                document_id=revision.document_id, project_id="project-1", ordinal=0,
-                text="partial", content_hash="a" * 64, start_offset=0, end_offset=7,
-                software="Revit", software_version="2026", embedding=[0.0] * 1024,
+                id="partial", document_id=uploaded.document_id, ordinal=0,
+                text="partial", start_offset=0, end_offset=7, embedding=[0.0] * 1024,
             ))
             db.commit()
         self.assertIsNone(self.worker(SequenceEmbedder()).run_next())
         with Session(self.engine) as db:
             self.assertEqual(db.get(IngestionJob, uploaded.job_id).state, IngestionJobState.FAILED)
-            self.assertEqual(db.get(DocumentRevision, uploaded.revision_id).ingestion_state, RevisionIngestionState.FAILED)
-            self.assertEqual(db.scalars(select(DocumentChunk).where(DocumentChunk.document_revision_id == uploaded.revision_id)).all(), [])
+            self.assertEqual(db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == uploaded.document_id)).all(), [])
 
     def test_retry_removes_committed_partial_batch_before_reembedding(self):
         uploaded = self.upload(b"x" * 65)
@@ -170,11 +170,11 @@ class F005004IngestionTests(unittest.TestCase):
         worker = DocumentIngestionWorker(Session(self.engine), self.blobs, embedder, self.profile, chunk_size=1, chunk_overlap=0)
         worker.run_next()
         with Session(self.engine) as db:
-            self.assertEqual(db.scalars(select(DocumentChunk).where(DocumentChunk.document_revision_id == uploaded.revision_id)).all(), [])
+            self.assertEqual(db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == uploaded.document_id)).all(), [])
         self.age_job(uploaded.job_id, 6)
         worker.run_next()
         with Session(self.engine) as db:
-            chunks = db.scalars(select(DocumentChunk).where(DocumentChunk.document_revision_id == uploaded.revision_id).order_by(DocumentChunk.ordinal)).all()
+            chunks = db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == uploaded.document_id).order_by(DocumentChunk.ordinal)).all()
             self.assertEqual([chunk.ordinal for chunk in chunks], list(range(65)))
 
     def test_empty_extracted_text_fails_without_calling_provider(self):
@@ -183,10 +183,8 @@ class F005004IngestionTests(unittest.TestCase):
         self.worker(embedder).run_next()
         with Session(self.engine) as db:
             job = db.get(IngestionJob, uploaded.job_id)
-            revision = db.get(DocumentRevision, uploaded.revision_id)
             self.assertEqual(job.state, IngestionJobState.FAILED)
             self.assertEqual(job.error_code, "empty_content")
-            self.assertEqual(revision.ingestion_state, RevisionIngestionState.FAILED)
         self.assertEqual(embedder.calls, 0)
 
     def test_non_finite_vector_is_rejected_before_chunk_commit(self):
@@ -199,8 +197,7 @@ class F005004IngestionTests(unittest.TestCase):
         self.worker(NonFiniteEmbedder()).run_next()
         with Session(self.engine) as db:
             self.assertEqual(db.get(IngestionJob, uploaded.job_id).error_code, "invalid_embedding_response")
-            self.assertEqual(db.get(DocumentRevision, uploaded.revision_id).ingestion_state, RevisionIngestionState.FAILED)
-            self.assertEqual(db.scalars(select(DocumentChunk).where(DocumentChunk.document_revision_id == uploaded.revision_id)).all(), [])
+            self.assertEqual(db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == uploaded.document_id)).all(), [])
 
     def test_non_utf8_text_is_terminal_and_does_not_call_provider(self):
         uploaded = self.upload(b"\xff\xfe")
@@ -208,7 +205,6 @@ class F005004IngestionTests(unittest.TestCase):
         self.worker(embedder).run_next()
         with Session(self.engine) as db:
             self.assertEqual(db.get(IngestionJob, uploaded.job_id).error_code, "invalid_document")
-            self.assertEqual(db.get(DocumentRevision, uploaded.revision_id).ingestion_state, RevisionIngestionState.FAILED)
         self.assertEqual(embedder.calls, 0)
 
     def test_unreadable_pdf_fails_without_calling_provider(self):
@@ -218,7 +214,6 @@ class F005004IngestionTests(unittest.TestCase):
             self.worker(embedder).run_next()
         with Session(self.engine) as db:
             self.assertEqual(db.get(IngestionJob, uploaded.job_id).error_code, "invalid_document")
-            self.assertEqual(db.get(DocumentRevision, uploaded.revision_id).ingestion_state, RevisionIngestionState.FAILED)
         self.assertEqual(embedder.calls, 0)
 
     def test_provider_auth_rejection_is_terminal(self):

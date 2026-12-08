@@ -8,7 +8,7 @@ from unittest.mock import patch
 import psycopg
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.exc import IntegrityError
 import test_f005_007_e2e as fixtures
 
@@ -124,23 +124,22 @@ class NetworkPostgresTests(unittest.TestCase):
             from pathlib import Path
             from tempfile import TemporaryDirectory
             from ruvie.adapters.blob_storage import LocalBlobStore
-            from ruvie.models import Project, Role, RoleCode, Membership, IngestionJob, IngestionJobState
-            from ruvie.services.documents.upload import DocumentUploadService, UploadRequest
+            from ruvie.models import Project, Membership, IngestionJob, IngestionJobState
+            from ruvie.services.documents.upload import DocumentUploadService, DocumentUploadRequest, UploadTarget
             from ruvie.services.documents.ingestion import DocumentIngestionWorker
             with TemporaryDirectory() as directory:
                 blobs = LocalBlobStore(Path(directory))
-                db.add_all([Project(id='project', code='test', name='Test'),
-                            Role(id='role', code=RoleCode.BIM_CAD_SPECIALIST)])
+                db.add(Project(id='project', code='test', name='Test'))
                 db.commit()
-                db.add(Membership(id='member', user_id='admin', project_id='project', role_id='role'))
+                db.add(Membership(id='member', user_id='admin', project_id='project'))
                 db.commit()
-                upload = DocumentUploadService(db, blobs, settings.embedding_profile).create_revision(
-                    UploadRequest('admin', 'project', 'Guide', 'guide.txt', b'Guide for worker routing',
-                                  'text/plain', 'CAD', '1'))
+                upload = DocumentUploadService(db, blobs, settings.embedding_profile).upload(
+                    DocumentUploadRequest('admin', UploadTarget.project('project'), 'network-upload', 'Guide', 'guide.txt', b'Guide for worker routing'))
+                job = db.scalar(select(IngestionJob).where(IngestionJob.document_id == upload.document_id))
                 worker = DocumentIngestionWorker(db, blobs, None, settings.embedding_profile,
                     embedder_resolver=embedding.resolve_embedder)
-                self.assertEqual(worker.run_next(), upload.job_id)
-                self.assertEqual(db.get(IngestionJob, upload.job_id).state, IngestionJobState.COMPLETED)
+                self.assertEqual(worker.run_next(), job.id)
+                self.assertEqual(db.get(IngestionJob, job.id).state, IngestionJobState.READY)
                 self.assertGreater(len(proxy.destinations), before + 1)
             before = len(proxy.destinations)
             embedding.apply_organization('admin', EmbeddingConnectionRequest(

@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from ruvie.services.documents.access import DocumentAccessService
-from ruvie.models import Base, Document, Membership, Project, Role, RoleCode, User
+from ruvie.models import Base, Document, Membership, Project, User
+from document_fixtures import make_document
 
 
 class DocumentRetrievalTests(unittest.TestCase):
@@ -23,7 +24,6 @@ class DocumentRetrievalTests(unittest.TestCase):
             session.add_all(
                 (
                     User(id="user-alpha", email="alpha@example.com", display_name="Alpha user"),
-                    Role(id="role-bim", code=RoleCode.BIM_CAD_SPECIALIST),
                     Project(id="project-alpha", code="alpha", name="Project Alpha"),
                     Project(id="project-beta", code="beta", name="Project Beta"),
                 )
@@ -34,23 +34,12 @@ class DocumentRetrievalTests(unittest.TestCase):
                     id="membership-alpha",
                     user_id="user-alpha",
                     project_id="project-alpha",
-                    role_id="role-bim",
                 )
             )
             session.add_all(
                 (
-                    Document(
-                        id="document-alpha",
-                        project_id="project-alpha",
-                        title="Alpha document",
-                        allowed_role_codes=[RoleCode.BIM_CAD_SPECIALIST.value],
-                    ),
-                    Document(
-                        id="document-beta",
-                        project_id="project-beta",
-                        title="Beta document",
-                        allowed_role_codes=[RoleCode.BIM_CAD_SPECIALIST.value],
-                    ),
+                    make_document("document-alpha", "project-alpha", "Alpha document"),
+                    make_document("document-beta", "project-beta", "Beta document"),
                 )
             )
             session.commit()

@@ -130,3 +130,26 @@ Run a compatible prior application version and explicitly configure its connecti
 using that version's instructions before reopening traffic. A subsequent upgrade
 creates an empty singleton again. Do not downgrade a live process that expects
 F017's table.
+
+## BE023 single-document migration
+
+Migration `0020_document_single_revision` changes data, not only schema. Stop the
+API and workers, back up the database and review the SQL before upgrading:
+
+~~~powershell
+docker exec ruvie-postgres pg_dump -U ruvie -d ruvie -Fc -f /tmp/ruvie-before-0020.dump
+docker cp ruvie-postgres:/tmp/ruvie-before-0020.dump .\ruvie-before-0020.dump
+~~~
+
+- Each upload becomes one document. A revision older than the latest of its
+  document becomes a separate document with the revision ID; its chunks and chat
+  sources move with it. Documents without any revision are deleted.
+- File columns move to `documents`; processing state stays only in `ingestion_jobs`
+  (`completed` becomes `ready`). Unsafe stored job error codes become `NULL`.
+- Chunks lose project, hash and software columns and gain empty `page_start`/
+  `page_end`; re-ingest is not needed. Chat sources keep `(document_id, chunk_id)`.
+
+Downgrading to `0019_document_access_simplify` rebuilds one revision per document
+(revision ID = document ID, software `''` for project documents). Split documents
+stay separate, so a downgrade does not restore the original revision grouping;
+restore the backup if that grouping is needed.

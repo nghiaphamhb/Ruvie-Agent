@@ -1,5 +1,5 @@
 from uuid import uuid4
-"""Register using the active API and PostgreSQL; new accounts get no document access."""
+"""Register using the active API and PostgreSQL; the bootstrap admin reads documents without membership."""
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import os
@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuthSession, User, Membership, AccessGrant
+from ruvie.models import AuthSession, User, Membership
 
 PASSWORD = "registered-test-password"
 
@@ -43,7 +43,7 @@ class RegistrationPostgresTests(unittest.TestCase):
         self.addCleanup(client.close)
         return client
 
-    def test_new_account_session_cannot_read_existing_private_revision_or_context(self):
+    def test_bootstrap_admin_reads_existing_private_document_and_context_without_membership(self):
         client = self.client()
         response = client.post("/auth/register", headers={"Origin": fixtures.ORIGIN},
             json={"display_name": "New Person", "email": "new@example.test", "password": PASSWORD})
@@ -55,28 +55,24 @@ class RegistrationPostgresTests(unittest.TestCase):
         uploaded = self.fixture._upload(csrf, "project-alpha", "Private guide", b"ALPHA_PRIVATE_GUIDE")
         self.assertEqual(uploaded.status_code, 202, uploaded.text)
         self.fixture._run_worker_once()
-        revision = uploaded.json()["revision_id"]
+        document = uploaded.json()["document_id"]
         self.assertEqual(client.get("/auth/session").json(), response.json())
         self.assertEqual(client.get("/projects").json(), {"items": []})
-        self.assertEqual(client.get(f"/documents/revisions/{revision}/status").status_code, 404)
         retrieved = client.post("/documents/retrieve", headers={"Origin": fixtures.ORIGIN,
             "X-CSRF-Token": response.json()["csrf_token"]}, json={"query": "ALPHA_PRIVATE_GUIDE"})
         self.assertEqual(retrieved.status_code, 200, retrieved.text)
-        self.assertNotIn("ALPHA_PRIVATE_GUIDE", retrieved.text)
-        self.assertNotIn(revision, retrieved.text)
+        self.assertIn("ALPHA_PRIVATE_GUIDE", retrieved.text)
+        self.assertIn(document, retrieved.text)
         answer = client.post("/chat", headers={"Origin": fixtures.ORIGIN,
             "X-CSRF-Token": response.json()["csrf_token"]}, json={"request_id": str(uuid4()), "message": "ALPHA_PRIVATE_GUIDE"})
         self.assertEqual(answer.status_code, 200, answer.text)
-        self.assertNotIn(revision, answer.text)
-        # The user's question may contain the string; document context must not.
-        for body, _headers in self.fixture.provider_state.chat_requests:
-            for message in body["messages"]:
-                if message["role"] != "user":
-                    self.assertNotIn("ALPHA_PRIVATE_GUIDE", message["content"])
+        self.assertIn(document, answer.text)
+        messages = self.fixture.provider_state.chat_requests[-1][0]["messages"]
+        references = messages[-1]["content"].split("\n\nReferences:\n", 1)[1]
+        self.assertIn("ALPHA_PRIVATE_GUIDE", references)
         user_id = response.json()["user"]["id"]
         with self.fixture.client.app.state.session_factory() as db:
             self.assertEqual(db.query(Membership).filter_by(user_id=user_id).count(), 0)
-            self.assertEqual(db.query(AccessGrant).filter_by(principal_id=user_id).count(), 0)
 
     def test_simultaneous_requests_create_one_user_and_one_registration_session(self):
         barrier = threading.Barrier(2)

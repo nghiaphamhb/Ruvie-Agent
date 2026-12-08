@@ -1,11 +1,12 @@
 <script lang="ts">
   import { i18n } from '../../../i18n/index.ts';
-  import type { Citation } from './citation.ts';
+  import { citationPages, type Citation } from './citation.ts';
   let { citation, text }: { citation: Citation; text?: string } = $props();
+  const pages = $derived(citationPages(citation));
 </script>
 
 <p class="source-name">{citation.title}</p>
-<p class="source-version">{citation.software} {citation.software_version}</p>
+{#if pages !== null}<p class="source-pages">{$i18n.t('citations.page')} {pages}</p>{/if}
 {#if text !== undefined}<p class="excerpt">{text}</p>{/if}
 <details>
   <summary>{$i18n.t('citations.details')}</summary>
@@ -17,10 +18,6 @@
     <div>
       <dt>{$i18n.t('citations.document')}</dt>
       <dd>{citation.document_id}</dd>
-    </div>
-    <div>
-      <dt>{$i18n.t('citations.revision')}</dt>
-      <dd>{citation.revision_id}</dd>
     </div>
     <div>
       <dt>{$i18n.t('citations.chunk')}</dt>
@@ -45,7 +42,7 @@
   .source-name {
     font-weight: 650;
   }
-  .source-version {
+  .source-pages {
     color: var(--muted);
   }
   .excerpt {

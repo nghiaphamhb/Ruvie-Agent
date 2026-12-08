@@ -12,8 +12,8 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from ruvie.services.documents.access import DocumentAccessService
 from ruvie.services.documents.retrieval import AuthorizedRetrievalService
-from test_f002_005_audit_events import seed_ready_chunks
-from ruvie.models import AccessGrant, AuditEvent, Base, Document, Membership, Project, Role, RoleCode, User
+from document_fixtures import make_document, seed_ready_chunks
+from ruvie.models import AuditEvent, Base, Membership, Project, User
 
 
 class F002AcceptanceTests(unittest.TestCase):
@@ -26,7 +26,6 @@ class F002AcceptanceTests(unittest.TestCase):
             session.add_all(
                 (
                     User(id="user-alpha", email="alpha@example.com", display_name="Alpha user"),
-                    Role(id="role-bim", code=RoleCode.BIM_CAD_SPECIALIST),
                     Project(id="project-alpha", code="alpha", name="Project Alpha"),
                     Project(id="project-beta", code="beta", name="Project Beta"),
                 )
@@ -37,29 +36,13 @@ class F002AcceptanceTests(unittest.TestCase):
                     id="membership-alpha",
                     user_id="user-alpha",
                     project_id="project-alpha",
-                    role_id="role-bim",
                 )
             )
             session.add_all(
                 (
-                    Document(
-                        id="document-alpha",
-                        project_id="project-alpha",
-                        title="Alpha document",
-                        allowed_role_codes=[RoleCode.BIM_CAD_SPECIALIST.value],
-                    ),
-                    Document(
-                        id="document-beta-grant",
-                        project_id="project-beta",
-                        title="Beta grant document",
-                        allowed_role_codes=[RoleCode.BIM_CAD_SPECIALIST.value],
-                    ),
-                    Document(
-                        id="document-beta-private",
-                        project_id="project-beta",
-                        title="Beta private document",
-                        allowed_role_codes=[RoleCode.BIM_CAD_SPECIALIST.value],
-                    ),
+                    make_document("document-alpha", "project-alpha", "Alpha document"),
+                    make_document("document-beta-grant", "project-beta", "Beta grant document"),
+                    make_document("document-beta-private", "project-beta", "Beta private document"),
                 )
             )
             session.commit()
@@ -74,14 +57,13 @@ class F002AcceptanceTests(unittest.TestCase):
                     id="duplicate-membership",
                     user_id="user-alpha",
                     project_id="project-alpha",
-                    role_id="role-bim",
                 )
             )
             with self.assertRaises(IntegrityError):
                 session.commit()
             session.rollback()
 
-            session.add(Document(id="orphan-document", project_id="missing", title="Orphan"))
+            session.add(make_document("orphan-document", "missing", "Orphan"))
             with self.assertRaises(IntegrityError):
                 session.commit()
 
@@ -93,25 +75,16 @@ class F002AcceptanceTests(unittest.TestCase):
         self.assertEqual([document.id for document in documents], ["document-alpha"])
         self.assertFalse(denied)
 
-    def test_direct_grant_is_limited_to_the_granted_beta_document(self) -> None:
+    def test_joining_beta_allows_all_beta_documents(self) -> None:
         with Session(self.engine) as session:
-            session.add(
-                AccessGrant(
-                    id="grant-beta-document",
-                    resource_type="document",
-                    resource_id="document-beta-grant",
-                    principal_type="user",
-                    principal_id="user-alpha",
-                    permission="read",
-                )
-            )
+            session.add(Membership(id="join-beta", user_id="user-alpha", project_id="project-beta"))
             session.commit()
 
             documents = list(session.scalars(DocumentAccessService.readable_documents_statement(session, "user-alpha")))
             still_denied = DocumentAccessService.can_read_document(session, "user-alpha", "document-beta-private")
 
-        self.assertEqual([document.id for document in documents], ["document-alpha", "document-beta-grant"])
-        self.assertFalse(still_denied)
+        self.assertEqual([document.id for document in documents], ["document-alpha", "document-beta-grant", "document-beta-private"])
+        self.assertTrue(still_denied)
 
     def test_allow_and_deny_retrievals_append_audit_events(self) -> None:
         with Session(self.engine) as session:

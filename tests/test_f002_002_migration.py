@@ -43,6 +43,9 @@ class DomainMigrationTests(unittest.TestCase):
             "audit_events",
         ):
             self.assertIn(f"CREATE TABLE {table_name}", result.stdout)
+        self.assertIn("DROP TABLE access_grants", result.stdout)
+        self.assertIn("DROP TABLE roles", result.stdout)
+        self.assertIn("DROP TYPE role_code", result.stdout)
         self.assertIn("DROP COLUMN embedding_model_version", result.stdout)
         self.assertIn("ADD COLUMN uploaded_by_user_id VARCHAR(36)", result.stdout)
         self.assertIn("ON DELETE SET NULL", result.stdout)

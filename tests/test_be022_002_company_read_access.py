@@ -4,8 +4,8 @@ import unittest
 from sqlalchemy import select, text
 
 import test_f005_007_e2e as fixtures
-from test_be022_001_company_document_scope import insert_chunk, insert_document, insert_revision
-from ruvie.models import AuditEvent, RoleCode
+from test_be022_001_company_document_scope import insert_chunk, insert_document, insert_job
+from ruvie.models import AuditEvent
 from ruvie.services.documents.access import DocumentAccessService
 from ruvie.services.documents.retrieval import AuthorizedRetrievalService
 
@@ -28,16 +28,11 @@ class CompanyReadAccessTests(unittest.TestCase):
         self.factory = self.fixture.client.app.state.session_factory
         with self.factory() as db:
             insert_document(db, "company-doc", "company", None)
-            insert_revision(db, "company-rev", "company-doc")
-            insert_chunk(db, "company-chunk", "company-rev", "company-doc")
-            # Project document readable only by the project-alpha BIM role.
-            db.execute(text(
-                "INSERT INTO documents (id, scope, project_id, title, allowed_role_codes) "
-                "VALUES ('alpha-doc', 'project', 'project-alpha', 'Alpha guide', CAST(:roles AS json))"
-            ), {"roles": f'["{RoleCode.BIM_CAD_SPECIALIST.value}"]'})
-            insert_revision(db, "alpha-rev", "alpha-doc", "project-alpha", "Revit")
-            insert_chunk(db, "alpha-chunk", "alpha-rev", "alpha-doc", "project-alpha", "Revit")
-            db.execute(text("UPDATE document_revisions SET ingestion_state = 'ready'"))
+            insert_job(db, "company-doc")
+            insert_chunk(db, "company-chunk", "company-doc")
+            insert_document(db, "alpha-doc", "project", "project-alpha")
+            insert_job(db, "alpha-doc")
+            insert_chunk(db, "alpha-chunk", "alpha-doc")
             db.commit()
 
     def deactivate(self, user_id):
@@ -63,18 +58,15 @@ class CompanyReadAccessTests(unittest.TestCase):
         with self.factory() as db:
             self.assertFalse(DocumentAccessService.can_read_document(db, "beta", "company-doc"))
 
-    def test_project_document_rules_are_unchanged(self):
+    def test_project_documents_require_membership_for_regular_users(self):
         with self.factory() as db:
+            db.execute(text("UPDATE users SET system_role = 'user' WHERE id = 'alpha'"))
+            db.commit()
             self.assertFalse(DocumentAccessService.can_read_document(db, "beta", "alpha-doc"))
-            db.execute(text("UPDATE documents SET allowed_role_codes = '[]' WHERE id = 'alpha-doc'"))
+            self.assertTrue(DocumentAccessService.can_read_document(db, "alpha", "alpha-doc"))
+            db.execute(text("DELETE FROM memberships WHERE user_id = 'alpha'"))
             db.commit()
             self.assertFalse(DocumentAccessService.can_read_document(db, "alpha", "alpha-doc"))
-            db.execute(text(
-                "INSERT INTO access_grants (id, resource_type, resource_id, principal_type, "
-                "principal_id, permission) VALUES ('grant', 'document', 'alpha-doc', 'user', 'beta', 'read')"
-            ))
-            db.commit()
-            self.assertTrue(DocumentAccessService.can_read_document(db, "beta", "alpha-doc"))
 
     def test_retrieval_returns_company_chunks_and_audits_without_project(self):
         with self.factory() as db:

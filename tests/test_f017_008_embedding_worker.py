@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from ruvie.models import DocumentChunk, DocumentRevision, IngestionJob, IngestionJobState, RevisionIngestionState
+from ruvie.models import DocumentChunk, IngestionJob, IngestionJobState
 from ruvie.services.documents.ingestion import DocumentIngestionWorker
 from ruvie.services.ai.embedding import EmbeddingUnavailableError
 import test_f005_004_ingestion as fixtures
@@ -38,10 +38,10 @@ class EmbeddingWorkerSnapshotTests(unittest.TestCase):
         self.assertEqual(connection['resolutions'],2)
         with Session(self.fixture.engine) as db:
             for upload,want in ((first,1.0),(second,2.0)):
-                vectors=list(db.scalars(select(DocumentChunk.embedding).where(DocumentChunk.document_revision_id==upload.revision_id)))
+                vectors=list(db.scalars(select(DocumentChunk.embedding).where(DocumentChunk.document_id==upload.document_id)))
                 self.assertGreater(len(vectors),1)
                 self.assertTrue(all(vector[0]==want for vector in vectors))
-                self.assertEqual(db.get(DocumentRevision,upload.revision_id).ingestion_state,RevisionIngestionState.READY)
+                self.assertEqual(db.get(IngestionJob,upload.job_id).state,IngestionJobState.READY)
 
     def test_missing_configuration_fails_claimed_job_without_ready_vectors(self):
         upload=self.fixture.upload()
@@ -53,5 +53,4 @@ class EmbeddingWorkerSnapshotTests(unittest.TestCase):
             self.assertIsNone(worker.run_next())
         with Session(self.fixture.engine) as db:
             self.assertEqual(db.get(IngestionJob,upload.job_id).state,IngestionJobState.FAILED)
-            self.assertEqual(db.get(DocumentRevision,upload.revision_id).ingestion_state,RevisionIngestionState.FAILED)
             self.assertEqual(list(db.scalars(select(DocumentChunk))),[])

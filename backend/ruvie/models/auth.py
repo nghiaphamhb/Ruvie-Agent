@@ -20,7 +20,7 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
     password_hash: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
-    # This role never grants project membership or bypasses document authorization.
+    # An active admin may read every document; the role never creates project membership.
     system_role: Mapped[str] = mapped_column(
         String(10), nullable=False, default="user", server_default="user"
     )

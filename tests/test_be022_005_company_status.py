@@ -5,10 +5,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 import test_f005_007_e2e as fixtures
-from test_be022_001_company_document_scope import insert_document, insert_revision
+from test_be022_001_company_document_scope import insert_document, insert_job
 from test_be022_004_company_list import add_company_document
 from ruvie import main
-from ruvie.models import RoleCode
+
 
 NOT_FOUND = {"detail": {"code": "document_not_found"}}
 
@@ -31,16 +31,12 @@ class CompanyStatusApiTests(unittest.TestCase):
         with self.factory() as db:
             add_company_document(db, "p", "P", 1)
             add_company_document(db, "r", "R", 2, job_state="running")
-            add_company_document(db, "ok", "OK", 3, state="ready", job_state="completed")
-            add_company_document(db, "f", "F", 4, state="failed", job_state="failed",
-                                 error_code="pdf_unreadable")
-            add_company_document(db, "x", "X", 5, state="failed", job_state="failed",
-                                 error_code="Traceback at /srv/private")
+            add_company_document(db, "ok", "OK", 3, job_state="ready")
+            add_company_document(db, "f", "F", 4, job_state="failed", error_code="pdf_unreadable")
+            add_company_document(db, "x", "X", 5, job_state="failed")
             # A project document the user can read through membership must still be 404 here.
             insert_document(db, "project-doc", "project", "project-beta")
-            insert_revision(db, "project-rev", "project-doc", "project-beta", "Revit")
-            db.execute(text("UPDATE documents SET allowed_role_codes = CAST(:roles AS json) "
-                            "WHERE id = 'project-doc'"), {"roles": f'["{RoleCode.BIM_CAD_SPECIALIST.value}"]'})
+            insert_job(db, "project-doc")
             db.commit()
         self.fixture._login("beta@example.test")
 
@@ -94,8 +90,7 @@ class CompanyStatusApiTests(unittest.TestCase):
             db.commit()
         self.assertEqual(self.status("p").json()["status"], "running")
         with self.factory() as db:
-            db.execute(text("UPDATE ingestion_jobs SET state = 'completed' WHERE id = 'job-p'"))
-            db.execute(text("UPDATE document_revisions SET ingestion_state = 'ready' WHERE id = 'rev-p'"))
+            db.execute(text("UPDATE ingestion_jobs SET state = 'ready' WHERE id = 'job-p'"))
             db.commit()
         self.assertEqual(self.status("p").json()["status"], "ready")
 

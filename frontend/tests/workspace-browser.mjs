@@ -525,15 +525,14 @@ try {
         {
           citation_id: 'c1',
           document_id: 'd1',
-          revision_id: 'r1',
           chunk_id: 'ch1',
           ordinal: 1,
           start_offset: 0,
           end_offset: 10,
           title: 'Project guide',
           source_hash: 'hash',
-          software: 'Ruvie',
-          software_version: '1',
+          page_start: null,
+          page_end: null,
         },
       ],
     });

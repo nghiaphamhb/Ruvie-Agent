@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 import ruvie.contracts.auth as contracts
-from ruvie.models import AuthSession, Base, User, Membership, AccessGrant
+from ruvie.models import AuthSession, Base, User, Membership
 from ruvie.services.auth import AuthService, verify_password
 
 
@@ -64,7 +64,7 @@ class RegistrationServiceTests(unittest.TestCase):
         return method(**{"display_name": " Nguyễn An ", "email": " AN@Example.test ",
                          "password": " example-password ", **overrides})
 
-    def test_creates_salted_credentials_and_session_without_access(self):
+    def test_creates_salted_credentials_and_session_without_memberships(self):
         with self.factory() as db:
             result = self.register(db)
             self.assertEqual((result.user.display_name, result.user.email, result.user.is_active),
@@ -76,7 +76,6 @@ class RegistrationServiceTests(unittest.TestCase):
             self.assertNotEqual(db.scalar(select(AuthSession)).token_hash, created.token)
             self.assertEqual(AuthService(db).resolve_session(created.token).user.id, result.user.id)
             self.assertEqual(db.query(Membership).count(), 0)
-            self.assertEqual(db.query(AccessGrant).count(), 0)
         with self.factory() as db:
             self.assertEqual(db.query(User).count(), 1)
             self.assertEqual(db.query(AuthSession).count(), 1)

@@ -1,64 +1,47 @@
-from datetime import datetime, timezone
+from datetime import datetime
 
-from sqlalchemy import Text, and_, cast, exists, false, func, or_, select
-from sqlalchemy.dialects import postgresql
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import Session
 
-from ruvie.models import AccessGrant, Document, Membership, Role, User
+from ruvie.models import Document, Membership, User
 
 
-class MembershipRepository:
+def _active_user(user_id: str, *conditions):
+    """Build a SQL condition: this user exists, is active and meets ``conditions``.
 
-    @staticmethod
-    def allowed_document_predicate(user_id: str, dialect_name: str):
-        """Build a SQL role/membership condition; unsupported dialects deny access."""
-        membership = select(1).select_from(Membership).join(Role, Role.id == Membership.role_id)
-        if dialect_name == "postgresql":
-            membership = membership.where(
-                cast(Document.allowed_role_codes, postgresql.JSONB).op("@>")(
-                    func.jsonb_build_array(cast(Role.code, Text))
-                )
-            )
-        elif dialect_name == "sqlite":
-            allowed_roles = func.json_each(Document.allowed_role_codes).table_valued("value").alias("allowed_roles")
-            membership = membership.join(allowed_roles, allowed_roles.c.value == Role.code)
-        else:
-            # An unknown database dialect must deny access rather than weaken the ACL.
-            return false()
-        return exists(membership.where(
-            Membership.user_id == user_id,
-            Membership.project_id == Document.project_id,
-        ))
-
-
-class AccessGrantRepository:
-    @staticmethod
-    def active_document_read_predicate(user_id: str, at: datetime):
-        """Build a SQL condition for direct read grants that have not expired."""
-        return exists(
-            select(1).where(
-                AccessGrant.resource_type == "document",
-                AccessGrant.resource_id == Document.id,
-                AccessGrant.principal_type == "user",
-                AccessGrant.principal_id == user_id,
-                AccessGrant.permission == "read",
-                or_(AccessGrant.expires_at.is_(None), AccessGrant.expires_at > at),
-            )
-        )
+    The account is read from the database, so a deactivated account loses access
+    even while an old session is still open.
+    """
+    return exists(select(1).where(User.id == user_id, User.is_active.is_(True), *conditions))
 
 
 class CompanyLibraryAccess:
     @staticmethod
     def company_document_predicate(user_id: str):
-        """Build a SQL condition: company documents are readable by any active user.
+        """Build a SQL condition: company documents are readable by any active user."""
+        return and_(Document.scope == "company", _active_user(user_id))
 
-        The active flag is read from the database, so a deactivated account loses
-        access even while an old session is still open.
+
+class ProjectMemberAccess:
+    @staticmethod
+    def project_document_predicate(user_id: str):
+        """Build a SQL condition: project documents are readable by active project members."""
+        membership = exists(select(1).where(
+            Membership.user_id == user_id,
+            Membership.project_id == Document.project_id,
+        ))
+        return and_(Document.scope == "project", membership, _active_user(user_id))
+
+
+class AdministratorAccess:
+    @staticmethod
+    def administrator_predicate(user_id: str):
+        """Build a SQL condition: an active administrator may read every document.
+
+        The role is read from the database on every query, so a demoted
+        administrator loses this access immediately.
         """
-        return and_(
-            Document.scope == "company",
-            exists(select(1).where(User.id == user_id, User.is_active.is_(True))),
-        )
+        return _active_user(user_id, User.system_role == "admin")
 
 
 class DocumentAccessService:
@@ -66,15 +49,25 @@ class DocumentAccessService:
     def readable_documents_statement(session: Session, user_id: str, *, at: datetime | None = None):
         """Return a query restricted to documents this user may read.
 
-        A document is readable through a membership role, an active direct grant,
-        or, for the company library, an active account.
+        A document is readable when it is in the company library, when the user is
+        a member of its project, or when the user is an administrator; every branch
+        requires an active account. Anything else is denied.
+
+        Args:
+            session: Database session; kept so callers share one signature.
+            user_id: Trusted identity from the authenticated session.
+            at: Unused since direct grants with an expiry were removed; kept so
+                existing callers do not change.
+
+        Returns:
+            A ``select(Document)`` statement filtered by the readable predicate.
         """
-        now = at or datetime.now(timezone.utc)
+        del session, at
         return select(Document).where(
             or_(
-                MembershipRepository.allowed_document_predicate(user_id, session.get_bind().dialect.name),
-                AccessGrantRepository.active_document_read_predicate(user_id, now),
                 CompanyLibraryAccess.company_document_predicate(user_id),
+                ProjectMemberAccess.project_document_predicate(user_id),
+                AdministratorAccess.administrator_predicate(user_id),
             )
         )
 

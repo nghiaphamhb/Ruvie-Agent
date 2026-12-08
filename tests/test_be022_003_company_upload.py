@@ -11,12 +11,10 @@ from sqlalchemy import func, select, text
 
 import test_f005_007_e2e as fixtures
 from ruvie import main
-from ruvie.models import AuditEvent, Document, DocumentRevision, IngestionJob
-from ruvie.services.documents.company_upload import (
-    CompanyDocumentUploadService,
-    company_document_status,
-)
-from ruvie.models import IngestionJobState, RevisionIngestionState
+from ruvie.models import AuditEvent, Document, IngestionJob
+from ruvie.services.documents.upload import DocumentUploadService
+from ruvie.services.documents.library_view import company_document_status
+from ruvie.models import IngestionJobState
 
 URL = "/admin/documents/company"
 PDF = b"%PDF-1.4\nCompany handbook\n%%EOF"
@@ -25,12 +23,12 @@ TEXT = "Quy trình nội bộ\n".encode("utf-8")
 
 class CompanyUploadStatusMappingTests(unittest.TestCase):
     def test_status_mapping_matches_contract(self):
-        R, J = RevisionIngestionState, IngestionJobState
-        self.assertEqual(company_document_status(R.READY, J.COMPLETED), "ready")
-        self.assertEqual(company_document_status(R.FAILED, J.FAILED), "failed")
-        self.assertEqual(company_document_status(R.PENDING, J.RUNNING), "running")
-        self.assertEqual(company_document_status(R.PENDING, J.PENDING), "pending")
-        self.assertEqual(company_document_status(R.PENDING, None), "pending")
+        J = IngestionJobState
+        self.assertEqual(company_document_status(J.READY), "ready")
+        self.assertEqual(company_document_status(J.FAILED), "failed")
+        self.assertEqual(company_document_status(J.RUNNING), "running")
+        self.assertEqual(company_document_status(J.PENDING), "pending")
+        self.assertEqual(company_document_status(None), "pending")
 
 
 class CompanyUploadApiTests(unittest.TestCase):
@@ -95,15 +93,13 @@ class CompanyUploadApiTests(unittest.TestCase):
         with self.factory() as db:
             stored = db.get(Document, document["document_id"])
             self.assertEqual((stored.scope, stored.project_id), ("company", None))
-            revision = db.scalar(select(DocumentRevision).where(DocumentRevision.document_id == stored.id))
-            self.assertEqual((revision.upload_request_id, revision.software, revision.project_id),
-                             (request_id, None, None))
-            self.assertIn("/company/documents/", revision.blob_uri)
-            self.assertIsNotNone(db.scalar(select(IngestionJob).where(
-                IngestionJob.document_revision_id == revision.id)))
+            self.assertEqual(stored.upload_request_id, request_id)
+            self.assertIn("/company/documents/", stored.blob_uri)
+            job = db.scalar(select(IngestionJob).where(IngestionJob.document_id == stored.id))
+            self.assertEqual(job.state, IngestionJobState.PENDING)
             audit = db.scalar(select(AuditEvent).where(AuditEvent.action == "document.upload"))
-            self.assertEqual((audit.resource_id, audit.project_id, audit.outcome),
-                             (stored.id, None, "allow"))
+            self.assertEqual((audit.resource_id, audit.project_id, audit.outcome, audit.reason),
+                             (stored.id, None, "allow", "document_created"))
         self.assertEqual(len(self.blob_files()), 1)
 
     def test_plain_utf8_text_is_accepted(self):
@@ -162,8 +158,8 @@ class CompanyUploadApiTests(unittest.TestCase):
         self.assertEqual(len(self.blob_files()), 1)
 
     def test_file_too_large(self):
-        with patch("ruvie.services.documents.company_upload.MAX_COMPANY_DOCUMENT_BYTES", 10), \
-                patch("ruvie.api.company_documents.MAX_COMPANY_DOCUMENT_BYTES", 10):
+        with patch("ruvie.services.documents.upload.MAX_DOCUMENT_BYTES", 10), \
+                patch("ruvie.api.company_documents.MAX_DOCUMENT_BYTES", 10):
             self.assert_code(self.upload(content=b"%PDF-" + b"x" * 20), 422, "file_too_large")
         response = self.client.post(URL, headers={"Origin": fixtures.ORIGIN, "X-CSRF-Token": self.csrf,
                                                   "Content-Length": str(30 * 1024 * 1024),
@@ -197,7 +193,7 @@ class CompanyUploadApiTests(unittest.TestCase):
         self.assert_code(response, 403, "admin_required")
 
     def test_database_failure_rolls_back_and_removes_blob(self):
-        with patch.object(CompanyDocumentUploadService, "_persist", side_effect=RuntimeError("private-db-error")):
+        with patch.object(DocumentUploadService, "_persist", side_effect=RuntimeError("private-db-error")):
             response = self.upload()
         self.assert_code(response, 500, "upload_failed")
         self.assertNotIn("private-db-error", response.text)

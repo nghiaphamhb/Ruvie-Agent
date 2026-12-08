@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 from ruvie.api import security
 from ruvie.api.auth import router as auth_router
 from ruvie.contracts import auth
-from ruvie.models import AccessGrant, AuditEvent, AuthSession, Base, Membership, User
+from ruvie.models import AuditEvent, AuthSession, Base, Membership, User
 from ruvie.services.audit import AuditEventWriter
 from ruvie.services.auth import hash_password
 
@@ -386,7 +386,6 @@ class AdminApiTests(ContractHelpers, unittest.TestCase):
             self.assertEqual(db.query(AuthSession).count(), 1)
             self.assertEqual(db.query(AuditEvent).count(), 2)
             self.assertEqual(db.query(Membership).count(), 0)
-            self.assertEqual(db.query(AccessGrant).count(), 0)
 
     def test_anonymous_requests_are_denied_without_account_metadata(self):
         anonymous = self.browser()

@@ -41,17 +41,16 @@ test('POST sends only message and reads split UTF-8 SSE events in order', async 
   const { streamChat } = await loadClient();
   const events = [];
   const citation = {
-    citation_id: 'doc:rev:chunk',
+    citation_id: 'doc:chunk',
     document_id: 'doc',
-    revision_id: 'rev',
     chunk_id: 'chunk',
     ordinal: 0,
     start_offset: 12,
     end_offset: 34,
     title: 'Hướng dẫn',
     source_hash: 'a'.repeat(64),
-    software: 'Revit',
-    software_version: '2026',
+    page_start: null,
+    page_end: null,
   };
   const frames = [
     'event: delta\ndata: {"text":"Xin chào"}\n\n',

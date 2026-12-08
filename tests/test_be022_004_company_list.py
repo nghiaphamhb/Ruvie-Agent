@@ -6,28 +6,24 @@ import unittest
 
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 import test_f005_007_e2e as fixtures
-from test_be022_001_company_document_scope import insert_document, insert_revision
+from test_be022_001_company_document_scope import insert_document, insert_job
 from ruvie import main
 
 URL = "/documents/company"
 BASE = datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc)
 
 
-def add_company_document(db, document_id, title, minutes, *, state="pending", job_state="pending",
+def add_company_document(db, document_id, title, minutes, *, job_state="pending",
                          error_code=None, uploader="alpha"):
-    db.execute(text(
-        "INSERT INTO documents (id, scope, title, allowed_role_codes, created_at) "
-        "VALUES (:id, 'company', :title, '[]', :created_at)"
-    ), {"id": document_id, "title": title, "created_at": BASE + timedelta(minutes=minutes)})
-    insert_revision(db, f"rev-{document_id}", document_id, uploader=uploader, upload_request_id=document_id)
-    db.execute(text("UPDATE document_revisions SET ingestion_state = :state, original_filename = 'f.pdf' "
-                    "WHERE id = :id"), {"state": state, "id": f"rev-{document_id}"})
-    db.execute(text(
-        "INSERT INTO ingestion_jobs (id, document_revision_id, state, error_code) "
-        "VALUES (:id, :revision, :state, :error)"
-    ), {"id": f"job-{document_id}", "revision": f"rev-{document_id}", "state": job_state, "error": error_code})
+    """Insert a company document with its ingestion job at a fixed upload time."""
+    insert_document(db, document_id, "company", None, uploader=uploader, upload_request_id=document_id)
+    db.execute(text("UPDATE documents SET title = :title, original_filename = 'f.pdf', created_at = :created_at "
+                    "WHERE id = :id"),
+               {"id": document_id, "title": title, "created_at": BASE + timedelta(minutes=minutes)})
+    insert_job(db, document_id, job_state, error_code)
 
 
 class CompanyListApiTests(unittest.TestCase):
@@ -113,9 +109,13 @@ class CompanyListApiTests(unittest.TestCase):
     def test_status_filter_matches_mapping_and_hides_unsafe_error_codes(self):
         self.seed(((("p", "P", 1), {})),
                   ((("r", "R", 2), {"job_state": "running"})),
-                  ((("ok", "OK", 3), {"state": "ready", "job_state": "completed"})),
-                  ((("f", "F", 4), {"state": "failed", "job_state": "failed", "error_code": "pdf_unreadable"})),
-                  ((("x", "X", 5), {"state": "failed", "job_state": "failed", "error_code": "Traceback: /etc"})))
+                  ((("ok", "OK", 3), {"job_state": "ready"})),
+                  ((("f", "F", 4), {"job_state": "failed", "error_code": "pdf_unreadable"})),
+                  ((("x", "X", 5), {"job_state": "failed"})))
+        # The database rejects unsafe error codes, so they can never reach the response.
+        with self.factory() as db, self.assertRaises(IntegrityError):
+            db.execute(text("UPDATE ingestion_jobs SET error_code = 'Traceback: /etc' WHERE id = 'job-x'"))
+            db.commit()
         expected = {"pending": ["p"], "running": ["r"], "ready": ["ok"], "failed": ["x", "f"]}
         for status, ids in expected.items():
             with self.subTest(status=status):
@@ -139,7 +139,7 @@ class CompanyListApiTests(unittest.TestCase):
     def test_deleted_uploader_is_null_and_document_still_listed(self):
         self.seed(((("a", "A", 1), {})),)
         with self.factory() as db:
-            db.execute(text("UPDATE document_revisions SET uploaded_by_user_id = NULL"))
+            db.execute(text("UPDATE documents SET uploaded_by_user_id = NULL"))
             db.commit()
         response = self.get()
         self.assertEqual(self.ids(response), ["a"])

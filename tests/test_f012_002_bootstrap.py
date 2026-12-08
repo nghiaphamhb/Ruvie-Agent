@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AccessGrant, AuditEvent, AuthSession, Membership, User
+from ruvie.models import AuditEvent, AuthSession, Membership, User
 from ruvie.services.audit import AuditEventWriter
 from ruvie.services.auth import AuthService, verify_password
 
@@ -41,7 +41,7 @@ class BootstrapPostgresTests(unittest.TestCase):
 
     def assert_empty(self):
         with self.factory() as db:
-            for model in (User, AuthSession, AuditEvent, Membership, AccessGrant):
+            for model in (User, AuthSession, AuditEvent, Membership):
                 self.assertEqual(db.query(model).count(), 0, model.__name__)
 
     def test_setup_reads_empty_database_without_creating_a_session(self):
@@ -107,7 +107,6 @@ class BootstrapPostgresTests(unittest.TestCase):
                            self.client.cookies["ruvie_session"]):
                 self.assertNotIn(secret, repr(audit.__dict__))
             self.assertEqual(db.query(Membership).count(), 0)
-            self.assertEqual(db.query(AccessGrant).count(), 0)
         cookie = response.headers["set-cookie"].lower()
         for attribute in ("httponly", "secure", "samesite=lax", "path=/", "max-age=43200"):
             self.assertIn(attribute, cookie)
