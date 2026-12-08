@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ruvie.models import DocumentRevision, IngestionJob, IngestionJobState, RevisionIngestionState
-from ruvie.services.access import DocumentAccessService
+from ruvie.services.documents.access import DocumentAccessService
 
 
 @dataclass(frozen=True)

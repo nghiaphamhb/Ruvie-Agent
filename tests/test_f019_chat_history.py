@@ -107,28 +107,19 @@ class _PostgresHistoryFixture(_HistoryFixture):
 
     def setUp(self):
         import psycopg
-        from uuid import uuid4
-        from unittest.mock import patch
-        from alembic import command
-        from alembic.config import Config
-        from sqlalchemy import text
         import test_f005_007_e2e as fixtures
-        database = 'f019_' + uuid4().hex[:12]
+        # Copy of a database migrated once from empty to head; migration tests still run Alembic on it.
+        database = fixtures.create_migrated_database('f019')
         admin = psycopg.connect(host='127.0.0.1',
             port=fixtures.F005007EndToEndTests.postgres_port,
             dbname=fixtures.POSTGRES_USER, user=fixtures.POSTGRES_USER,
             password=fixtures.POSTGRES_PASSWORD, autocommit=True)
-        admin.execute(f'CREATE DATABASE "{database}"')
         self.addCleanup(admin.close)
         self.addCleanup(lambda: admin.execute(f'DROP DATABASE "{database}" WITH (FORCE)'))
         self.url = (f'postgresql+psycopg://{fixtures.POSTGRES_USER}:{fixtures.POSTGRES_PASSWORD}'
                     f'@127.0.0.1:{fixtures.F005007EndToEndTests.postgres_port}/{database}')
         self.engine = create_engine(self.url)
         self.addCleanup(self.engine.dispose)
-        with self.engine.begin() as db:
-            db.execute(text('CREATE TABLE alembic_version (version_num VARCHAR(128) PRIMARY KEY)'))
-        with patch.dict(os.environ, {'DATABASE_URL': self.url}):
-            command.upgrade(Config('backend/alembic.ini'), 'head')
         self.db = Session(self.engine)
         self.addCleanup(self.db.close)
         self.db.add(User(id='owner', email='owner@test', display_name='Owner'))
@@ -153,11 +144,11 @@ class HistoryPostgresTests(HistorySchemaTests, _PostgresHistoryFixture):
 
 class HistoryServiceTests(_HistoryFixture):
     def service(self):
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         return ConversationService(self.db)
 
     def test_list_detail_ownership_and_rename_version(self):
-        from ruvie.services.conversations import ConversationError
+        from ruvie.services.chat.conversations import ConversationError
         service = self.service()
         self.assertEqual(service.list('owner')['items'][0]['id'], 'chat')
         self.assertEqual(service.list('other')['items'], [])
@@ -184,7 +175,7 @@ class HistoryServiceTests(_HistoryFixture):
         self.assertEqual((turn['answer'], turn['citations']), ('', []))
 
     def test_expired_lease_is_recovered_and_active_delete_is_rejected(self):
-        from ruvie.services.conversations import ConversationError
+        from ruvie.services.chat.conversations import ConversationError
         service = self.service()
         self.db.add(self.attempt())
         self.db.commit()
@@ -215,11 +206,11 @@ class HistoryServiceTests(_HistoryFixture):
 
 class GenerationLifecycleTests(_HistoryFixture):
     def service(self):
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         return ConversationService(self.db)
 
     def test_accept_is_idempotent_and_fenced(self):
-        from ruvie.services.conversations import ConversationError
+        from ruvie.services.chat.conversations import ConversationError
         service = self.service()
         accepted = service.accept('owner', 'request', 'Question two', 'model', 'chat')
         with self.assertRaises(ConversationError) as duplicate:
@@ -256,7 +247,7 @@ class DurableStreamTests(_HistoryFixture):
         from types import SimpleNamespace
         from unittest.mock import patch
         from sqlalchemy.orm import sessionmaker
-        from ruvie.services.chat import ChatService
+        from ruvie.services.chat.service import ChatService
         captured = []
         class Adapter:
             provider = SimpleNamespace(model='model')
@@ -308,7 +299,7 @@ class HistoryHttpTests(unittest.TestCase):
 class SourceAuthorizationTests(_HistoryFixture):
     def test_revoked_grant_redacts_whole_attempt_without_hiding_independent_turn(self):
         from ruvie.models import Project, Document, DocumentRevision, DocumentChunk, AccessGrant
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         self.db.add(Project(id='project', code='history', name='History'))
         self.db.flush()
         self.db.add(Document(id='document', project_id='project', title='Private title', allowed_role_codes=[]))
@@ -379,7 +370,7 @@ class ConcurrentGenerationPostgresTests(_PostgresHistoryFixture):
     def test_two_transactions_admit_only_one_generation(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
-        from ruvie.services.conversations import ConversationService, ConversationError
+        from ruvie.services.chat.conversations import ConversationService, ConversationError
         barrier=Barrier(2)
         def accept(request):
             with Session(self.engine) as db:
@@ -397,7 +388,7 @@ class ConcurrentGenerationPostgresTests(_PostgresHistoryFixture):
     def test_duplicate_new_chat_requests_create_one_graph(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
-        from ruvie.services.conversations import ConversationService, ConversationError
+        from ruvie.services.chat.conversations import ConversationService, ConversationError
         barrier=Barrier(2)
         def accept(_):
             with Session(self.engine) as db:
@@ -416,7 +407,7 @@ class ConcurrentGenerationPostgresTests(_PostgresHistoryFixture):
     def test_stop_racing_completed_keeps_the_first_terminal_result(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         ids=ConversationService(self.db).accept('owner','race','Question','model','chat')
         barrier=Barrier(2)
         def operation(stop):
@@ -440,7 +431,7 @@ class DurableFailureTests(_HistoryFixture):
         from types import SimpleNamespace
         from unittest.mock import patch
         from sqlalchemy.orm import sessionmaker
-        from ruvie.services.chat import ChatService
+        from ruvie.services.chat.service import ChatService
         class Adapter:
             provider=SimpleNamespace(model='model')
             def stream(self, messages, **limits):
@@ -454,7 +445,7 @@ class DurableFailureTests(_HistoryFixture):
 
     def test_disconnect_marks_interrupted_and_replay_never_resolves_provider(self):
         from unittest.mock import patch
-        from ruvie.services.conversations import ConversationError
+        from ruvie.services.chat.conversations import ConversationError
         service=self.configured()
         events=service.start('owner','Current','same','model','chat')
         accepted=next(events)
@@ -523,7 +514,7 @@ class HistoryHttpPostgresTests(_PostgresHistoryFixture):
         from ruvie.models import AuthSession
         from ruvie.api.conversations import router
         from ruvie.api.chat import router as chat_router
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         self.db.add(User(id='admin',email='admin@test',display_name='Admin',system_role='admin'))
         self.db.flush()
         for owner in ('owner','admin'):

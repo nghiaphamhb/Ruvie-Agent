@@ -6,7 +6,7 @@ import { createServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
 test('admin form validates identity/password without a confirmation and rejects unknown roles', async () => {
-  const module = await import('../src/lib/features/admin/admin-form.ts').catch(() => null);
+  const module = await import('../src/lib/features/accounts/accounts-form.ts').catch(() => null);
   assert.ok(module, 'Admin form validator must exist');
   const { validateAccount } = module;
   assert.deepEqual(validateAccount(' An ', 'AN@example.test', ' password12345 ', 'user'), {});
@@ -40,7 +40,7 @@ test('admin form renders identity, one new password, default user and inline adm
   });
   try {
     const { default: Form } = await server.ssrLoadModule(
-      '/src/lib/features/admin/CreateAccountForm.svelte',
+      '/src/lib/features/accounts/CreateAccountForm.svelte',
     );
     const { render } = await server.ssrLoadModule('svelte/server');
     const { initI18n } = await server.ssrLoadModule('/src/lib/i18n/index.ts');
@@ -96,7 +96,7 @@ test(
               return `
         import { mount, unmount } from 'svelte';
         import { initI18n } from '/src/lib/i18n/index.ts';
-        import Page from '/src/lib/pages/AdminPage.svelte';
+        import Page from '/src/lib/app/AdminPage.svelte';
         import '/src/styles/base.css';
         await initI18n();
         const page = mount(Page, { target: document.getElementById('app'), props: { csrfToken:'actor', onexpired(){}, onforbidden(){} } });

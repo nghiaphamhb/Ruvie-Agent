@@ -3,7 +3,7 @@
   import { i18n } from './lib/i18n/index.ts';
   import { message as uiMessage, type UiMessage } from './lib/i18n/messages.ts';
   import AuthPage from './lib/features/auth/AuthPage.svelte';
-  import AuthToastLayer, { type AuthNotice } from './lib/features/auth/AuthToastLayer.svelte';
+  import ToastLayer, { type ToastNotice } from './lib/shared/ToastLayer.svelte';
   import type { AuthFieldErrors } from './lib/features/auth/auth-form.ts';
   import {
     AuthApiError,
@@ -15,13 +15,13 @@
     type AuthSession,
     type AuthUser,
   } from './lib/features/auth/auth-api.ts';
-  import WorkspacePage from './lib/pages/WorkspacePage.svelte';
+  import WorkspacePage from './lib/app/WorkspacePage.svelte';
   let authLoading = $state(true);
   let authBusy = $state(false);
   let authUser = $state<AuthUser | null>(null);
   let csrfToken = $state('');
   let authError = $state<UiMessage | null>(null);
-  let authNotice = $state<AuthNotice | null>(null);
+  let authNotice = $state<ToastNotice | null>(null);
   let nextAuthNoticeId = 1;
   let requiresInitialAdmin = $state<boolean | null>(null);
   let authReadError = $state<UiMessage | null>(null);
@@ -249,7 +249,7 @@
     {/key}
   {/if}
 </div>
-<AuthToastLayer
+<ToastLayer
   notice={authNotice}
   ondismiss={dismissAuthNotice}
   onretry={() => {

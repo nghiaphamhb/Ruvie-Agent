@@ -36,12 +36,13 @@ All paths in the following table are under `backend/ruvie/`.
 | `main.py`, `dependencies.py` | Resource lifecycle, router registration, session/resource dependencies and trusted identity resolution |
 | `api/`, `contracts/` | Request validation, HTTP security checks, service calls, structured response/event contracts and HTTP/SSE serialization |
 | `services/auth.py` | Password authentication, registration and session management |
-| `services/admin.py` | Revalidate active administrator identity, create recipient accounts and exact-email lookup |
-| `services/projects.py`, `services/access.py` | Project membership and the shared database-backed readable-document predicate |
+| `services/accounts.py` | Revalidate active administrator identity, create recipient accounts and exact-email lookup |
+| `services/projects.py`, `services/documents/access.py` | Project membership and the shared database-backed readable-document predicate |
 | `services/documents/` | Upload authorization, immutable revisions, ingestion lifecycle, safe status and stable citation metadata |
-| `services/retrieval.py` | Authorized retrieval, SQL chunk search, READY-revision filtering, cosine ranking, citations and retrieval audit |
-| `services/chat.py` | Model resolution, authorized context preparation, prompt assembly and structured streaming events |
-| `services/llm.py` | Organization connection/policy, encrypted credential persistence, version conflicts and per-user model preferences |
+| `services/documents/company_upload.py`, `company_library.py` | Company library: admin-only idempotent upload, readable list/search/status and the four-state status mapping |
+| `services/documents/retrieval.py` | Authorized retrieval, SQL chunk search, READY-revision filtering, cosine ranking, citations and retrieval audit |
+| `services/chat/` | Chat orchestration, context preparation, conversation history and durable streaming events |
+| `services/ai/` | LLM/embedding connections, encrypted credentials, organization policy and per-user model preferences |
 | `services/audit.py` | Access-decision audit records |
 | `adapters/` | Embedding/LLM transport and private blob-storage implementations |
 | `models/`, `database.py` | SQLAlchemy data model and database/session setup |
@@ -49,9 +50,9 @@ All paths in the following table are under `backend/ruvie/`.
 
 Chat calls `AuthorizedRetrievalService`; it does not query chunk storage directly.
 `ChatService` returns `ChatStreamEvent` values, and `api/chat.py` encodes SSE.
-The direct query-embedder call in `api/documents.py` is an existing boundary
-exception: resolve it when changing that retrieval flow, rather than copying it
-into new routes. Do not add layers or move unrelated modules just for convention.
+`api/documents.py` calls `DocumentQueryService` in `services/documents/retrieval.py`
+to embed the query and invoke authorized retrieval. Do not add layers or move
+unrelated modules just for convention.
 
 ### Data model and durable state
 
@@ -61,9 +62,9 @@ The current domain has 13 tables, in addition to Alembic bookkeeping:
 | --- | --- |
 | `users`, `auth_sessions` | Account identity, password hashes and session records |
 | `projects`, `roles`, `memberships`, `access_grants` | Project membership/roles and direct document permissions |
-| `documents`, `document_revisions` | Document metadata, original revision identity/hash, private blob reference and ingestion state |
+| `documents`, `document_revisions` | Document scope (`project` or `company`), metadata, original revision identity/hash/filename, upload request ID, private blob reference and ingestion state |
 | `ingestion_jobs` | Worker job state, attempts, heartbeat and safe failure codes |
-| `document_chunks` | Revision-linked immutable text, offsets, software metadata and 1024-dimensional embedding vectors |
+| `document_chunks` | Revision-linked immutable text, offsets, optional software metadata and 1024-dimensional embedding vectors |
 | `organization_llm_settings` | One organization connection, encrypted API key, allowed model IDs, default and version |
 | `user_llm_settings` | Per-account selected model ID only; a preference never grants access |
 | `audit_events` | Append-only access decisions protected against update/delete |
@@ -78,6 +79,12 @@ service supports adding a revision to an existing document, but the current
 multipart HTTP upload creates a new document and does not accept `document_id`.
 Retrieval can return readable READY revisions; it does not promise latest-only
 results.
+
+A `company` document has no project (`ck_documents_scope_project`) and exactly one
+revision; its revision and chunks leave `project_id` and software metadata empty.
+Revision and chunk foreign keys use `document_id` (not `project_id`) so PostgreSQL
+still checks them when `project_id` is NULL. `(uploaded_by_user_id,
+upload_request_id)` is unique so a repeated upload request returns its first receipt.
 
 ### Identity and authorization
 
@@ -119,8 +126,10 @@ shows account status separately from presence and confirms both actions.
 
 Document access is default-deny. `DocumentAccessService` permits a document only
 when either the user's database-backed project membership has a role allowed by
-that document, or the user has a direct read grant that has not expired. Project
-membership alone does not bypass the document's allowed roles.
+that document, the user has a direct read grant that has not expired, or the
+document is in the company library (`scope = 'company'`) and the user exists and
+is active in the database. Project membership alone does not bypass the document's
+allowed roles.
 
 Apply this predicate in SQL before selecting/exposing passages, building LLM
 context or serializing document content. Identity and scope come from the server;
@@ -131,6 +140,25 @@ API responses and citations never expose private blob URIs.
 ### Main data flows
 
 #### Upload and ingestion
+
+Company library (used by the frontend Documents view):
+
+1. `POST /admin/documents/company` takes multipart `file`, `title` and
+   `request_id`. Origin is checked before the body is read, then session, CSRF and
+   the current administrator role. Content is detected from bytes (PDF or UTF-8
+   text, up to 25 MiB); every rejection is one safe `{detail: {code}}`.
+2. The service locks the administrator row, returns the earlier receipt for a
+   repeated `request_id`, otherwise writes the blob under `company/documents/...`
+   and creates document, revision, job and audit in one transaction. A failed
+   transaction removes the blob. The API returns 202 with the public document view.
+3. `GET /documents/company` lists readable company documents newest first with
+   title search, a status filter in SQL and an opaque cursor;
+   `GET /documents/{id}/status` returns one readable company document's state, or
+   the same 404 for missing, project and unreadable documents. Both forbid caching.
+4. Status maps revision and job state: revision `ready`/`failed` are final, a
+   pending revision with a running job is `running`, anything else `pending`.
+
+Project documents (legacy route, kept for project data and tests; see BE023):
 
 1. The authenticated multipart upload supplies a project, title, software/version
    metadata and one PDF or UTF-8 text file, up to 25 MiB. The API checks browser
@@ -143,8 +171,8 @@ API responses and citations never expose private blob URIs.
 4. Chunks and embeddings are stored in PostgreSQL. Only a successfully indexed
    revision becomes READY and can participate in retrieval; partial chunks stay
    hidden while ingestion runs. Failures produce safe status/error codes.
-5. The browser polls revision status every two seconds for up to five minutes,
-   then offers manual refresh. Browser timeout or closing the upload dialog does
+5. The browser polls company document status every two seconds for up to five
+   minutes, then offers manual refresh. Browser timeout or closing the upload dialog does
    not cancel the server job.
 
 #### Passage search
@@ -174,8 +202,8 @@ API responses and citations never expose private blob URIs.
    fencing rejects late writes and later provider steps; an in-flight network
    operation may still need its finite transport timeout to unwind.
 
-The compatibility `prepare`/`stream` helpers remain for independently prepared
-single-question callers. Active chat/retry routes use the durable multi-turn flow.
+Chat/retry routes use `ChatService.start()` and the durable multi-turn flow;
+`ChatService.stream()` produces answer events within that flow.
 
 #### Persistent multi-turn chat context (F019/F020)
 
@@ -184,7 +212,7 @@ attempts, citations, summary checkpoints and transitive context provenance.
 A conversation ID never grants document access; all history reads remain scoped
 to the trusted owner, including administrator requests.
 
-After durable admission, `ChatContextBuilder` in `services/chat_context.py`
+After durable admission, `ChatContextBuilder` in `services/chat/context.py`
 selects the latest completed attempts before the target turn. It applies the
 shared readable-document predicate to retained document/revision/chunk tuples
 before loading context text. Ordered metadata fingerprints detect retry and
@@ -237,7 +265,7 @@ use the intersection of organization allowlist and fresh provider catalog.
 Invalid saved preferences require reselection; absent preferences use the default
 only if available. Personal PUT/DELETE are retired; no personal or environment
 fallback exists. Already resolved chats retain their provider/model snapshot.
-The standalone legacy adapter factory has no runtime callers; application chat
+The standalone adapter factory has been removed; application chat
 must resolve through `LlmConnectionService`, never through that factory.
 
 The guarded LLM adapter rejects redirects and prohibited provider destinations,
@@ -248,33 +276,44 @@ not `LLM_PROXY_URL` or `EMBEDDING_PROXY_URL`. Admin drafts explicitly select
 direct or SOCKS5 without credentials; proxy endpoints are validated and DNS
 pinned on the connecting backend/worker process. Ambient HTTP(S)/ALL_PROXY
 settings are not used. Proxy errors never cause direct fallback. Newly applied
-routes affect the next operation without process restart. Historical rows must
-first be converted by the operator CLI; pending configurations are unusable.
+routes affect the next operation without process restart. Pending configurations
+remain unusable; the historical conversion tool has been retired after existing
+deployments completed conversion.
 
 ### Frontend organization and state
 
 `App.svelte` owns auth/session/toasts and mounts a workspace keyed by account and
-CSRF token. `pages/WorkspacePage.svelte` composes layout and feature owners; it
-handles navigation, focus and the page lifecycle. Layouts do not import pages.
+CSRF token. `app/WorkspacePage.svelte` composes layout and feature owners; it
+handles navigation, focus and the page lifecycle. `app/navigation.ts` owns pure
+view/URL transformations; server identity revalidation stays in the workspace.
+Layouts do not import pages; features and shared UI do not import app pages.
 
 | Location under `frontend/src/` | Responsibility |
 | --- | --- |
-| `lib/layout/` | `WorkspaceShell`, desktop sidebar/account navigation and shell |
-| `lib/features/auth/` | Login/registration forms, validation, auth client and toast presentation |
-| `lib/features/admin/` | Account form, create/lookup client, safe metadata and request lifecycle |
-| `lib/features/chat/` | Draft/turn/stream ownership, composer, Markdown, Retry/Stop and citations |
-| `lib/features/documents/` | Projects, upload/status, passage search and their API/state owner |
-| `lib/features/llm/` | Catalog/connection/model API and shared LLM state owner |
-| `lib/features/settings/` | Personal Appearance/Account tabs, password form validation/lifecycle, and administrator LLM settings panel |
-| `lib/shared/` | Reusable components without feature-specific business rules |
+| `lib/app/` | Workspace/admin page composition, navigation and session lifecycle |
+| `lib/app/layout/` | `WorkspaceShell`, desktop sidebar/account navigation and focus |
+| `lib/features/auth/` | Login/registration forms, validation, session client and presence |
+| `lib/features/accounts/` | Account administration forms/client, safe metadata and request lifecycle |
+| `lib/features/chat/` | Draft/turn/stream ownership, composer, history, Retry/Stop and answer citations |
+| `lib/features/chat/rendering/` | Answer Markdown, code blocks and copy feedback |
+| `lib/features/documents/` | Company library list, upload dialog, status polling and their API/state |
+| `lib/features/documents/citations/` | Citation type/validator and source details used by chat and search |
+| `lib/features/projects/` | Project collection, API/state and project view |
+| `lib/features/ai/models/` | Runtime model catalog, employee metadata and selected-model state |
+| `lib/features/ai/connections/` | Organization reply/embedding API/state, policy and connection forms |
+| `lib/features/settings/` | Personal Appearance/Account and administrator connection-panel composition |
+| `lib/shared/` | Reusable UI: icons, dialogs, password field, language selector and toast host |
 | `lib/i18n/` | Locale resolution, translation utilities and vi-VN/en-US/ru-RU catalogs |
 | `lib/assets/`, `styles/` | Local brand/auth assets, shared theme and workspace styles |
 
-Chat, document and LLM owners live for one authenticated workspace. Navigation,
-Settings and language changes preserve drafts, selected files and running work.
-Logout or a current protected request's 401 disposes owners, invalidates stale
-responses and clears account state. Chat history/drafts exist only in page memory;
-saved provider settings/model selection return from PostgreSQL after reload.
+Chat, document, project and AI owners live for one authenticated workspace.
+Navigation, Settings and language changes preserve drafts, selected files and running
+work. Logout or a current protected request's 401 disposes owners, invalidates late
+responses and clears account state. Project reads are deduplicated by their owner.
+The Documents owner keeps the upload draft and its request ID until the upload is
+confirmed or discarded.
+Chat history/drafts exist in workspace memory; saved history, provider settings and
+model selection return from PostgreSQL after reload.
 
 Personal Settings includes an Account tab for both user and admin. The
 `ChangePasswordForm` mounts only while Settings and Account are active. It clears
@@ -769,7 +808,8 @@ workflow ideas are reused; no legacy runtime, key response or global cache is po
 The independent LLM and embedding connections now have admin draft and
 PostgreSQL snapshot network objects. Each organization singleton stores
 network_mode and proxy_url; migration 0014 leaves historical rows pending
-until one operator-confirmed atomic CLI cutover, while new rows default direct.
+by design, while new rows default direct. The one-shot conversion tool has been
+retired after existing deployments completed conversion.
 Migration 0015 tightens both network-pair constraints with `IS TRUE` and initializes
 direct routes only when the migration chain starts without an Alembic revision.
 Existing version-zero providers remain pending; migrations 0012–0014 are unchanged.
@@ -780,10 +820,9 @@ destination DNS pinning, TLS/hostname validation, cookie stripping, redirect
 protection and trust_env=False. Proxy endpoint DNS is validated and pinned
 separately with loopback/LAN allowed; no automatic direct fallback is introduced.
 
-See the [cutover guide](database-setup.md#f018-ai-network-cutover).
 The proxy-specific network backend classifies TCP failures at the proxy dial;
 provider DNS/TLS failures retain provider classification. Retrieval dependencies
 map pending/invalid/unavailable network resolution to a safe 503 response.
 **Validation:** see the dated review-fix report in F018 for actual local suite,
-PostgreSQL, browser, locale and theme results. Deployment cutover remains an
-operator action and has not been run against the application database.
+PostgreSQL, browser, locale and theme results. The historical F018 conversion
+workflow is no longer part of the application package.

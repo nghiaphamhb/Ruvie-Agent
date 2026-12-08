@@ -3,7 +3,7 @@
   import { toast } from 'svelte-sonner';
   import { i18n } from '../../i18n/index.ts';
   import { message, type UiMessage } from '../../i18n/messages.ts';
-  import PasswordField from '../auth/PasswordField.svelte';
+  import PasswordField from '../../shared/PasswordField.svelte';
   import {
     changePassword,
     PasswordChangeApiError,

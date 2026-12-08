@@ -4,7 +4,7 @@ import {
   getEmbeddingConnection,
   applyEmbeddingConnection,
   EmbeddingApiError,
-} from '../src/lib/features/embedding/embedding-api.ts';
+} from '../src/lib/features/ai/connections/embedding-api.ts';
 import { json } from './state-loader.mjs';
 const metadata = {
   configured: true,

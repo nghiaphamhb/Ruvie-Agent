@@ -13,7 +13,7 @@ const metadata = {
   updated_at: null,
 };
 async function owner() {
-  const mod = await loadState('../src/lib/features/embedding/embedding-state.svelte.ts');
+  const mod = await loadState('../src/lib/features/ai/connections/embedding-state.svelte.ts');
   assert.ok(mod, 'embedding owner missing');
   return mod.createEmbeddingState({
     csrfToken: 'csrf',

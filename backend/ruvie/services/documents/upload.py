@@ -2,12 +2,12 @@ from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from typing import Protocol
 from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ruvie.adapters.blob_storage import BlobStore
 from ruvie.config import EmbeddingProfile
 from ruvie.models import (
     Document,
@@ -21,18 +21,29 @@ from ruvie.models import (
 from ruvie.services.audit import AuditEventWriter
 
 
-class BlobStore(Protocol):
-    """Private storage contract; returned URIs stay inside backend services."""
-
-    def put(self, *, key: str, content: bytes, mime_type: str) -> str: ...
-
-    def get(self, uri: str) -> bytes: ...
-
-    def delete(self, uri: str) -> None: ...
-
-
 class UploadValidationError(ValueError):
     pass
+
+
+def detect_mime_type(content: bytes) -> str:
+    """Detect a supported type from the bytes; the uploaded Content-Type is not trusted.
+
+    Returns:
+        ``application/pdf`` for PDF bytes, otherwise ``text/plain`` for valid
+        UTF-8 text without control characters other than tab and line breaks.
+
+    Raises:
+        UploadValidationError: When the bytes are neither PDF nor such text.
+    """
+    if content.startswith(b"%PDF-"):
+        return "application/pdf"
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise UploadValidationError("file must be PDF or UTF-8 text") from error
+    if not text or any((ord(char) < 32 and char not in "\t\n\r") or 127 <= ord(char) <= 159 for char in text):
+        raise UploadValidationError("file must be PDF or UTF-8 text")
+    return "text/plain"
 
 
 class UploadAuthorizationError(PermissionError):

@@ -87,24 +87,24 @@ and apply Alembic migrations before starting the application.
 Open three terminals, each starting from the repository root. Keep PostgreSQL
 running.
 
-Backend:
+### Backend:
 
 ~~~powershell
 .\.venv\Scripts\uvicorn.exe ruvie.main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload
 ~~~
 
-Frontend:
-
-~~~powershell
-Set-Location frontend
-npm run dev
-~~~
-
-Document ingestion worker:
+### Document ingestion worker:
 
 ~~~powershell
 Set-Location backend
 ..\.venv\Scripts\python.exe -m ruvie.worker_cli
+~~~
+
+### Frontend:
+
+~~~powershell
+Set-Location frontend
+npm run dev
 ~~~
 
 Open the frontend URL printed by Vite. Check API availability at http://127.0.0.1:8000/health, then sign in or create the first administrator. See [database setup](docs/database-setup.md) before upgrading an existing deployment.

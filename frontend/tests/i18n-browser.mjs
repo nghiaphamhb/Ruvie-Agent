@@ -72,13 +72,10 @@ async function fixture(browser, origin, options = {}) {
     llmStatus: 200,
     configured: true,
     configuration_version: 1,
-    ready: false,
-    uploadGate: null,
     loginGate: null,
     llmGate: null,
     modelGate: null,
     modelStatus: 200,
-    documentStatus: 200,
     loginNetwork: false,
   };
   await page.route('**/*', async (route) => {
@@ -156,17 +153,6 @@ async function fixture(browser, origin, options = {}) {
       if (state.modelStatus !== 200) return route.fulfill({ status: state.modelStatus });
       return json({ selected_model_id: JSON.parse(request.postData()).model_id });
     }
-    if (api === '/documents/upload') {
-      if (state.uploadGate) await state.uploadGate;
-      if (state.documentStatus !== 200) return route.fulfill({ status: state.documentStatus });
-      return json({ document_id: 'd', revision_id: 'r', job_id: 'j', status: 'pending' });
-    }
-    if (api === '/documents/revisions/r/status')
-      return json({
-        revision_id: 'r',
-        status: state.ready ? 'ready' : 'pending',
-        error_code: null,
-      });
     if (api === '/chat') return route.continue();
     return route.fulfill({ status: 404 });
   });
@@ -219,15 +205,7 @@ export async function runLocaleChecks(browser, origin, streamHooks) {
       await signIn(f, locale);
       await f.page.locator('#question').fill('Original draft');
       await showWorkspaceView(f.page, t['nav.documents']);
-      await f.page.getByLabel(t['upload.project'], { exact: true }).selectOption('p');
-      await f.page.getByLabel(t['upload.title'], { exact: true }).fill('Original document');
-      await f.page.getByLabel(t['upload.software'], { exact: true }).fill('Original software');
-      await f.page.getByLabel(t['upload.version'], { exact: true }).fill('2026');
-      await f.page.getByLabel(t['upload.file'], { exact: true }).setInputFiles({
-        name: 'Original.txt',
-        mimeType: 'text/plain',
-        buffer: Buffer.from('Original content'),
-      });
+      assert.equal(await f.page.locator('.upload-form').count(), 0);
       await openSettings(f.page, 'llm');
       await f.page.locator('#llm-url').waitFor();
       await f.page.locator('#llm-key-action').click();
@@ -238,16 +216,7 @@ export async function runLocaleChecks(browser, origin, streamHooks) {
       await choose(f, next);
       assert.equal(f.requests.filter((r) => r.api === '/chat').length, before);
       await showWorkspaceView(f.page, catalogs[next]['nav.documents']);
-      assert.equal(
-        await f.page.getByLabel(catalogs[next]['upload.title'], { exact: true }).inputValue(),
-        'Original document',
-      );
-      assert.equal(
-        await f.page
-          .getByLabel(catalogs[next]['upload.file'], { exact: true })
-          .evaluate((input) => input.files[0].name),
-        'Original.txt',
-      );
+      assert.equal(await f.page.locator('.upload-form').count(), 0);
       await showWorkspaceView(f.page, catalogs[next]['nav.chat']);
       assert.equal(await f.page.locator('#question').inputValue(), 'Original draft');
       await openSettings(f.page, 'llm');
@@ -369,29 +338,7 @@ export async function runLocaleChecks(browser, origin, streamHooks) {
     );
     await choose(f, 'en-US');
     checks++;
-    await showWorkspaceView(f.page, 'Upload documents');
-    await f.page.getByLabel('Project', { exact: true }).selectOption('p');
-    await f.page.getByLabel('Document title', { exact: true }).fill('Locale upload');
-    await f.page.getByLabel('Software', { exact: true }).fill('App');
-    await f.page.getByLabel('Version', { exact: true }).fill('1');
-    await f.page
-      .getByLabel('File', { exact: true })
-      .setInputFiles({ name: 'Locale.txt', mimeType: 'text/plain', buffer: Buffer.from('Text') });
-    let releaseUpload;
-    f.state.uploadGate = new Promise((resolve) => {
-      releaseUpload = resolve;
-    });
-    await f.page.getByRole('button', { name: 'Upload', exact: true }).click();
-    await f.page.getByRole('button', { name: 'Uploading…', exact: true }).waitFor();
-    await choose(f, 'ru-RU');
-    releaseUpload();
-    await f.page.getByText('Ожидает обработки', { exact: true }).waitFor();
-    f.state.ready = true;
-    await choose(f, 'en-US');
-    await f.page.getByText('Ready', { exact: true }).waitFor();
-    assert.equal(f.requests.filter((r) => r.api === '/documents/upload').length, 1);
     await showWorkspaceView(f.page, 'Chat');
-    checks++;
     // Locale navigation retains an active generation and never submits it twice.
     streamHooks.plan({
       initial: 'Original <b>partial</b>',

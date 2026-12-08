@@ -7,8 +7,8 @@ for (const embedding of [false, true]) {
   test(`F018 ${embedding ? 'embedding' : 'reply'} draft follows selected network`, async () => {
     const mod = await loadState(
       embedding
-        ? '../src/lib/features/embedding/embedding-state.svelte.ts'
-        : '../src/lib/features/llm/organization-llm-state.svelte.ts',
+        ? '../src/lib/features/ai/connections/embedding-state.svelte.ts'
+        : '../src/lib/features/ai/connections/organization-llm-state.svelte.ts',
     );
     const state = (embedding ? mod.createEmbeddingState : mod.createOrganizationLlmState)({
       csrfToken: 'csrf',

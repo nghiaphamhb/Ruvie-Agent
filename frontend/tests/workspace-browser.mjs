@@ -17,7 +17,15 @@ const mime = {
   '.svg': 'image/svg+xml',
 };
 const streams = [];
-const historyChats = new Map();
+const historyChats = new Map(
+  Array.from({ length: 25 }, (_, index) => {
+    const id = 'sidebar-fixture-' + index;
+    return [
+      id,
+      { conversation: { id, title: 'Saved chat ' + (index + 1), version: 1 }, turns: [] },
+    ];
+  }),
+);
 const server = createServer(async (req, res) => {
   if (req.url === '/chat') {
     let raw = '';
@@ -291,6 +299,89 @@ try {
     await mkdir(fileURLToPath(new URL('../../logs/f010/', import.meta.url)), { recursive: true });
     const nav = page.getByRole('navigation', { name: 'Điều hướng chính' });
     await ensureSidebar(page);
+    const folders = nav.getByRole('button', { name: 'Thư mục', exact: true });
+    const conversations = nav.getByRole('button', { name: 'Cuộc trò chuyện', exact: true });
+    await folders.waitFor();
+    const foldersPanel = page.locator(
+      '[id="' + (await folders.getAttribute('aria-controls')) + '"]',
+    );
+    const conversationsPanel = page.locator(
+      '[id="' + (await conversations.getAttribute('aria-controls')) + '"]',
+    );
+    assert.equal(await folders.getAttribute('aria-expanded'), 'false');
+    assert.equal(await foldersPanel.isVisible(), false);
+    assert.equal(await conversations.getAttribute('aria-expanded'), 'true');
+    assert.equal(await conversationsPanel.isVisible(), true);
+    await conversationsPanel.locator('.history-row').nth(24).waitFor({ state: 'attached' });
+    const historyList = await conversationsPanel.locator('.conversation-list').elementHandle();
+    const listRequests = calls.filter((c) => c.api === '/conversations').length;
+    await folders.click();
+    assert.equal(await foldersPanel.isVisible(), true);
+    await conversations.focus();
+    await conversations.press('Enter');
+    assert.equal(await conversationsPanel.isVisible(), false);
+    assert.equal(await folders.getAttribute('aria-expanded'), 'true');
+    assert.equal(
+      await historyList.evaluate((e) => e.isConnected),
+      true,
+      'closing keeps loaded list mounted',
+    );
+    await conversations.press('Tab');
+    assert.equal(
+      await nav
+        .getByRole('button', { name: 'Menu cuộc trò chuyện', exact: true })
+        .evaluate((e) => e === document.activeElement),
+      true,
+    );
+    await page.keyboard.press('Tab');
+    assert.equal(
+      await page.locator('.account-trigger').evaluate((e) => e === document.activeElement),
+      true,
+      'Tab skips hidden conversations',
+    );
+    await page.locator('.sidebar-collapse').click();
+    await page.locator('.sidebar-collapse').click();
+    assert.equal(await folders.getAttribute('aria-expanded'), 'true');
+    assert.equal(await conversations.getAttribute('aria-expanded'), 'false');
+    await conversations.focus();
+    await conversations.press('Space');
+    await folders.focus();
+    await folders.press('Enter');
+    assert.equal(await foldersPanel.isVisible(), false);
+    assert.equal(await conversationsPanel.isVisible(), true);
+    assert.equal(await historyList.evaluate((e) => e.isConnected), true);
+    assert.equal(
+      calls.filter((c) => c.api === '/conversations').length,
+      listRequests,
+      'toggles do not refetch history',
+    );
+    await nav.getByRole('button', { name: 'Thêm thư mục', exact: true }).click();
+    assert.equal(new URL(page.url()).searchParams.get('view'), 'folders');
+    assert.equal(await folders.getAttribute('aria-expanded'), 'false');
+    await page.locator('.sidebar-brand').click();
+    await nav.getByRole('button', { name: 'Menu cuộc trò chuyện', exact: true }).click();
+    assert.equal(new URL(page.url()).searchParams.get('view'), 'history');
+    assert.equal(await conversations.getAttribute('aria-expanded'), 'true');
+    await page.locator('.sidebar-brand').click();
+    await page.setViewportSize({ width: 1366, height: 600 });
+    await conversationsPanel.locator('.chat-link').last().focus();
+    assert.ok(
+      await conversationsPanel
+        .locator('.chat-link')
+        .last()
+        .evaluate((e) => {
+          const row = e.getBoundingClientRect();
+          const scroll = e.closest('.sidebar-sections').getBoundingClientRect();
+          return row.top >= scroll.top && row.bottom <= scroll.bottom;
+        }),
+      'last conversation remains reachable in a short window',
+    );
+    const accountBox = await page.locator('.sidebar-account').boundingBox();
+    assert.ok(accountBox.y + accountBox.height <= 601);
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.locator('.sidebar-sections').evaluate((e) => (e.scrollTop = 0));
+    await snap('sidebar-groups');
+    checks += 18;
     for (const name of ['Chat mới', 'Tìm kiếm', 'Ghi chú', 'Workspace', 'Dự án', 'Tài liệu'])
       assert.equal(await nav.getByRole('button', { name, exact: true }).count(), 1);
     checks++;
@@ -517,38 +608,21 @@ try {
     await page.getByRole('button', { name: 'Alpha project ALPHA', exact: true }).waitFor();
     await snap('projects-desktop');
     await page.getByRole('button', { name: 'Alpha project ALPHA', exact: true }).click();
-    assert.equal(await page.getByLabel('Project', { exact: true }).inputValue(), 'p1');
-    await page.getByLabel('Tên tài liệu', { exact: true }).fill('Retained metadata');
-    await page.getByLabel('File', { exact: true }).setInputFiles({
-      name: 'retained.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('content'),
-    });
-    await nav.getByRole('button', { name: 'Dự án', exact: true }).click();
-    await page.getByRole('button', { name: 'Beta project BETA', exact: true }).click();
-    assert.equal(await page.getByLabel('Project', { exact: true }).inputValue(), 'p2');
-    assert.equal(
-      await page.getByLabel('Tên tài liệu', { exact: true }).inputValue(),
-      'Retained metadata',
-    );
-    assert.equal(
-      await page.getByLabel('File', { exact: true }).evaluate((e) => e.files[0].name),
-      'retained.txt',
-    );
-    checks++;
-    await snap('documents-desktop');
+    await page.getByRole('heading', { name: 'Kho tài liệu', exact: true }).waitFor();
+    await page
+      .getByRole('searchbox', {
+        name: 'Tìm theo tên tài liệu',
+        exact: true,
+      })
+      .waitFor();
+    assert.equal(await page.locator('.upload-form').count(), 0);
     await nav.getByRole('button', { name: 'Chat mới', exact: true }).click();
-    await page.locator('.attach-trigger').click();
-    assert.equal(await page.getByLabel('Project', { exact: true }).inputValue(), 'p2');
-    assert.equal(
-      await page.getByLabel('File', { exact: true }).evaluate((e) => e.files[0].name),
-      'retained.txt',
-    );
+    assert.equal(await page.locator('.attach-trigger').isDisabled(), true);
     checks++;
-    await page.locator('.upload-dialog').press('Escape');
     const beforePlaceholder = calls.length;
     await nav.getByRole('button', { name: 'Tìm kiếm', exact: true }).click();
     await page.getByRole('searchbox').waitFor();
+    assert.equal(await page.getByRole('searchbox').isDisabled(), true);
     await nav.getByRole('button', { name: 'Workspace', exact: true }).click();
     for (const label of ['Models', 'Knowledge', 'Prompts', 'Tools', 'Skills'])
       await page.getByRole('tab', { name: label, exact: true }).click();

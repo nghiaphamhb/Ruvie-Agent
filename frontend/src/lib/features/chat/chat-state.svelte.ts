@@ -7,7 +7,7 @@ import {
 import { message } from '../../i18n/messages.ts';
 import { ChatApiError, streamChat, safeContextFlags } from './chat-api.ts';
 import type { ChatTurn } from './chat-turn.ts';
-import type { ModelsResult } from '../llm/llm-api.ts';
+import type { ModelsResult } from '../ai/models/models-api.ts';
 
 /** One workspace owns these turns and requests; disposal prevents account leakage. */
 export function createChatState(options: {

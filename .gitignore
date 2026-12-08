@@ -38,6 +38,11 @@ Thumbs.db
 desktop.ini
 .idea/
 
+# Claude Code skill junctions created by scripts/link-claude-skills.ps1
+.claude/
+scripts/
+CLAUDE.md
+
 # Legacy reference source: never commit generated or machine-local files.
 /references/**/.env
 /references/**/.venv/

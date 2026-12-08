@@ -15,7 +15,7 @@ from ruvie.api.admin import router
 from ruvie.api.auth import router as auth_router
 from ruvie.contracts.admin import UpdateAccountRequest
 from ruvie.models import AuditEvent, Base, User
-from ruvie.services.admin import AdminAccountService, AdminRequired
+from ruvie.services.accounts import AdminAccountService, AdminRequired
 from ruvie.services.auth import hash_password
 import test_f005_007_e2e as fixtures
 

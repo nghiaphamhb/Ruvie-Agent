@@ -3,6 +3,7 @@ import json
 from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
+from uuid import uuid4
 import unittest
 from unittest.mock import patch
 import httpx
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 import test_f004_005_chat as fixtures
 from ruvie.config import LlmProviderSettings
 from ruvie.models import UserLlmSettings, OrganizationLlmSettings, AuditEvent
-from ruvie.services.llm_secrets import LlmSecretStore
+from ruvie.services.ai.secrets import LlmSecretStore
 from cryptography.fernet import Fernet
 from ruvie.api.chat import router
 from sqlalchemy import select
@@ -122,11 +123,11 @@ class ChatModelTests(unittest.TestCase):
         self.assertNotIn("server-key", response.text)
 
     def test_prepared_request_keeps_snapshot_and_returns_structured_events(self):
-        from ruvie.services.chat import ChatService
+        from ruvie.services.chat.service import ChatService
         from ruvie.contracts.chat import ChatStreamEvent
         self.save()
         service = ChatService(self.embedder, self.settings, self.factory)
-        prepared = service.prepare("alpha", "Install plugin")
+        stream = service.start("alpha", "Install plugin", str(uuid4()))
         with self.factory() as db:
             row = db.get(OrganizationLlmSettings, 1)
             row.base_url = "https://changed.test/v1"
@@ -134,7 +135,7 @@ class ChatModelTests(unittest.TestCase):
             row.default_model_id = "a"
             row.version += 1
             db.commit()
-        events = list(service.stream("Install plugin", prepared))
+        events = [event for event in stream if event.event in {"delta", "citations", "completed"}]
         self.assertTrue(all(isinstance(event, ChatStreamEvent) for event in events))
         self.assertEqual(events[0].data, {"text": "b"})
         self.assertEqual(self.calls[0][:2], ("https://server.test/v1/chat/completions", "Bearer server-key"))

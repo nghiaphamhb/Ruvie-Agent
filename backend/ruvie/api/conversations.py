@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 from ruvie.api.security import check_origin, verify_csrf
 from ruvie.dependencies import get_authenticated_user_id, get_session
 from ruvie.contracts.conversations import RenameConversation, RetryTurn, StopTurn
-from ruvie.services.conversations import ConversationService, ConversationError
-from ruvie.services.chat import ChatService, ProviderUnavailableError
+from ruvie.services.chat.conversations import ConversationService, ConversationError
+from ruvie.services.chat.service import ChatService, ProviderUnavailableError
 
 
 class HistoryRoute(APIRoute):

@@ -151,10 +151,10 @@ class ChatTests(unittest.TestCase):
         self.addCleanup(csrf_patch.stop)
         def resolve(_service, _user_id, _model_id=None):
             if llm is None:
-                from ruvie.services.llm import LlmNotConfiguredError
+                from ruvie.services.ai.llm import LlmNotConfiguredError
                 raise LlmNotConfiguredError
             return llm
-        provider_patch = patch("ruvie.services.llm.LlmConnectionService.resolve_chat_adapter", resolve)
+        provider_patch = patch("ruvie.services.ai.llm.LlmConnectionService.resolve_chat_adapter", resolve)
         provider_patch.start()
         self.addCleanup(provider_patch.stop)
 
@@ -165,16 +165,19 @@ class ChatTests(unittest.TestCase):
 
         return ChatContractClient(app)
 
-    def test_prepare_closes_session_before_stream_and_returns_only_authorized_hits(self) -> None:
-        self.assertIsNotNone(importlib.util.find_spec("ruvie.services.chat"))
-        from ruvie.services.chat import ChatService
+    def test_start_closes_session_before_stream_and_returns_only_authorized_hits(self) -> None:
+        self.assertIsNotNone(importlib.util.find_spec("ruvie.services.chat.service"))
+        from ruvie.services.chat.service import ChatService
 
         llm = CapturingLlm()
         service = ChatService(FakeEmbedder(), SimpleNamespace(), self.session_factory)
-        with patch("ruvie.services.llm.LlmConnectionService.resolve_chat_adapter", return_value=llm):
-            hits = service.prepare("alpha", "Install plugin").hits
+        with patch("ruvie.services.ai.llm.LlmConnectionService.resolve_chat_adapter", return_value=llm):
+            events = list(service.start("alpha", "Install plugin", str(uuid4())))
 
-        self.assertEqual([hit.chunk_id for hit in hits], ["chunk-alpha"])
+        citations = next(event.data["citations"] for event in events if event.event == "citations")
+        self.assertEqual([citation["chunk_id"] for citation in citations], ["chunk-alpha"])
+        self.assertIn("alpha-private-text", str(llm.messages))
+        self.assertNotIn("beta-private-text", str(llm.messages))
         self.assertTrue(TrackedSession.last.closed)
         with Session(self.engine) as session:
             audits = list(session.scalars(select(AuditEvent)))

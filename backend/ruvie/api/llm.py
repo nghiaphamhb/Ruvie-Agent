@@ -15,10 +15,10 @@ from ruvie.contracts.llm import (ConnectionResponse, ModelSelectionRequest, Mode
     OrganizationConnectionDraft, OrganizationConnectionUpdateRequest,
     OrganizationConnectionResponse, VerifiedConnectionResponse, OrganizationModelProbeRequest)
 from ruvie.dependencies import get_authenticated_user_id, get_admin_user_id, get_session, get_settings
-from ruvie.services.admin import AdminAccountService, AdminRequired, AuthenticationRequired
-from ruvie.services.llm import (LlmConnectionService, LlmNotConfiguredError, LlmStorageError,
+from ruvie.services.accounts import AdminAccountService, AdminRequired, AuthenticationRequired
+from ruvie.services.ai.llm import (LlmConnectionService, LlmNotConfiguredError, LlmStorageError,
                                 LlmConfigurationConflict)
-from ruvie.services.llm_secrets import LlmSecretError
+from ruvie.services.ai.secrets import LlmSecretError
 
 
 class LlmRoute(APIRoute):

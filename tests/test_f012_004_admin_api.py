@@ -506,7 +506,7 @@ class AdminApiTests(ContractHelpers, unittest.TestCase):
                 self.assertEqual(db.query(AuditEvent).count(), 1)
 
     def test_internal_creation_and_lookup_failures_return_only_safe_codes(self):
-        import ruvie.services.admin as admin_service
+        import ruvie.services.accounts as admin_service
         with patch.object(admin_service, "hash_password", side_effect=RuntimeError(PASSWORD)):
             self.assert_safe(self.create(), 500, "account_creation_failed")
         with patch.object(admin_service.AdminAccountService, "lookup_account", side_effect=SQLAlchemyError(PASSWORD)):

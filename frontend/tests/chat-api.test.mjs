@@ -86,7 +86,7 @@ test('POST sends only message and reads split UTF-8 SSE events in order', async 
 test('HTTP 401 becomes an authentication error', async () => {
   const { streamChat } = await loadClient();
   await withFetch(
-    async () => new Response('{"detail":"authentication required"}', { status: 401 }),
+    async () => new Response('{"detail":{"code":"authentication_required"}}', { status: 401 }),
     async () => {
       await assert.rejects(
         streamChat('Question', () => {}),

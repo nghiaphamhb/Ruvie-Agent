@@ -1,7 +1,7 @@
 """Behavioral checks for F020 context budgeting and rewrite validation."""
 import unittest
 from datetime import datetime, timezone
-from ruvie.services.chat_context import ContextPolicy, ContextError, message_cost, parse_rewrite, build_messages
+from ruvie.services.chat.context import ContextPolicy, ContextError, message_cost, parse_rewrite, build_messages
 
 class ContextBudgetTests(unittest.TestCase):
     def test_unicode_cost_counts_utf8_and_message_overhead(self):
@@ -115,7 +115,7 @@ class ContextSchemaTests(_HistoryFixture):
 class ContextHistoryTests(_HistoryFixture):
     def test_transitive_source_blocks_answer_even_without_new_citation(self):
         from ruvie.models.chat import ChatAttemptContextSource
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         self.db.add(self.attempt(answer='Derived private content', state='completed', finished_at=datetime.now(timezone.utc)))
         self.db.flush()
         self.db.add(ChatAttemptContextSource(attempt_id='attempt', document_id='missing', revision_id='revision', chunk_id='chunk'))
@@ -125,7 +125,7 @@ class ContextHistoryTests(_HistoryFixture):
         self.assertEqual((turn['answer'], turn['citations']), ('', []))
 
     def test_context_metadata_is_committed_before_output_and_cannot_be_replaced(self):
-        from ruvie.services.conversations import ConversationService, ConversationError
+        from ruvie.services.chat.conversations import ConversationService, ConversationError
         from ruvie.models.chat import ChatGenerationAttempt
         service = ConversationService(self.db)
         self.db.add(self.attempt())
@@ -139,7 +139,7 @@ class ContextHistoryTests(_HistoryFixture):
 
 class ContextSnapshotTests(_HistoryFixture):
     def test_cutoff_excludes_target_and_future_and_latest_failed_retry_does_not_fall_back(self):
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         from ruvie.models.chat import ChatTurn
         self.db.add(self.attempt(answer='old answer', state='completed', finished_at=datetime.now(timezone.utc)))
         self.db.add(ChatTurn(id='target', conversation_id='chat', ordinal=2, question='Now'))
@@ -155,7 +155,7 @@ class ContextSnapshotTests(_HistoryFixture):
         self.assertNotEqual(snapshot.fingerprint, changed.fingerprint)
 
     def test_inaccessible_transitive_source_filters_entire_pair(self):
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         from ruvie.models.chat import ChatAttemptContextSource
         self.db.add(self.attempt(answer='private', state='completed', finished_at=datetime.now(timezone.utc)))
         self.db.flush()
@@ -166,7 +166,7 @@ class ContextSnapshotTests(_HistoryFixture):
         self.assertTrue(snapshot.history_filtered)
 
     def test_snapshot_is_owner_scoped_and_rename_does_not_change_fingerprint(self):
-        from ruvie.services.conversations import ConversationService, ConversationError
+        from ruvie.services.chat.conversations import ConversationService, ConversationError
         service = ConversationService(self.db)
         before = service.context_snapshot('owner', 'chat', 2, 1)
         service.rename('owner', 'chat', 'Renamed', 1)
@@ -200,7 +200,7 @@ class ContextPostgresTests(ContextSchemaTests, _PostgresHistoryFixture):
 
 class SnapshotWindowTests(_HistoryFixture):
     def test_empty_completed_answer_is_skipped_independently_of_recent_window(self):
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         from ruvie.models.chat import ChatTurn
         self.db.add(self.attempt(answer='', state='completed', finished_at=datetime.now(timezone.utc)))
         self.db.add(ChatTurn(id='turn2', conversation_id='chat', ordinal=2, question='Second'))
@@ -218,7 +218,7 @@ class _ContextRuntimeFixture(_HistoryFixture):
         from types import SimpleNamespace
         from unittest.mock import patch
         from sqlalchemy.orm import sessionmaker
-        from ruvie.services.chat import ChatService
+        from ruvie.services.chat.service import ChatService
         calls = []
         outputs = iter(answers or ['{"query":"Revit 2026"}'])
         class Adapter:
@@ -315,7 +315,7 @@ class CompactionRuntimeTests(_LongContextFixture):
 class PreparationDeadlineTests(unittest.TestCase):
     def test_slow_provider_is_bounded_even_without_content(self):
         import time
-        from ruvie.services.chat_context import bounded_call
+        from ruvie.services.chat.context import bounded_call
         started = time.monotonic()
         with self.assertRaises(TimeoutError):
             bounded_call(lambda: time.sleep(0.3), 0.03, lambda: None)
@@ -323,7 +323,7 @@ class PreparationDeadlineTests(unittest.TestCase):
 
     def test_heartbeat_can_cancel_wait_and_late_result_is_discarded(self):
         import time
-        from ruvie.services.chat_context import bounded_call
+        from ruvie.services.chat.context import bounded_call
         def stopped():
             raise ContextError('context_stopped')
         with self.assertRaises(ContextError) as raised:
@@ -333,7 +333,7 @@ class PreparationDeadlineTests(unittest.TestCase):
 
 class ContextLifecycleTests(_ContextRuntimeFixture):
     def test_stop_after_preparing_prevents_all_provider_steps(self):
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         service, calls, retrieval = self.runtime()
         events = service.start('owner', 'Question', 'stop-preparing', 'model', 'chat')
         accepted = next(events).data
@@ -386,7 +386,7 @@ class ContextRevalidationTests(_ContextRuntimeFixture):
         from test_f004_005_chat import ChatTests
         from ruvie.models import AccessGrant
         from ruvie.models.chat import ChatAttemptSource, ChatAttemptContextSource
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         from sqlalchemy import select
         ChatTests._seed_documents(self)
         self.db.add(AccessGrant(id='grant',resource_id='document-alpha',principal_id='owner'))
@@ -491,7 +491,7 @@ class CompactionLimitTests(_LongContextFixture):
 
 class ReadyFenceTests(_ContextRuntimeFixture):
     def test_stop_after_ready_still_prevents_generation(self):
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         service,calls,_=self.runtime()
         events=service.start('owner','Next','stop-ready','model','chat')
         accepted=next(events).data
@@ -507,10 +507,10 @@ class PreparationFaultTests(_ContextRuntimeFixture):
     def test_database_error_resolving_embedder_is_history_unavailable(self):
         from unittest.mock import patch
         from sqlalchemy.exc import SQLAlchemyError
-        from ruvie.services.chat import ChatService
+        from ruvie.services.chat.service import ChatService
         service,calls,retrieval=self.runtime()
         retrieval.side_effect=lambda *args,**kwargs:ChatService.retrieve(service,*args,**kwargs)
-        with patch('ruvie.services.chat.EmbeddingConnectionService.resolve_embedder',side_effect=SQLAlchemyError('PRIVATE DB')):
+        with patch('ruvie.services.chat.service.EmbeddingConnectionService.resolve_embedder',side_effect=SQLAlchemyError('PRIVATE DB')):
             events=list(service.start('owner','Next','db-embedder','model','chat'))
         self.assertEqual(events[-1].data['code'],'history_unavailable')
         self.assertNotIn('completed',[e.event for e in events])
@@ -520,7 +520,7 @@ class PreparationFaultTests(_ContextRuntimeFixture):
     def test_database_error_persisting_context_never_emits_delta_or_completed(self):
         from unittest.mock import patch
         from sqlalchemy.exc import SQLAlchemyError
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         service,calls,_=self.runtime()
         original=ConversationService.persist
         def fail_context(instance,*args,**kwargs):
@@ -538,7 +538,7 @@ class InFlightAccessTests(_LongContextFixture):
         from test_f004_005_chat import ChatTests
         from ruvie.models import AccessGrant
         from ruvie.models.chat import ChatAttemptSource, ChatContextCheckpoint
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         from unittest.mock import patch
         from sqlalchemy import select
         ChatTests._seed_documents(self)
@@ -577,7 +577,7 @@ class CheckpointDatabaseFaultTests(_LongContextFixture):
         from sqlalchemy.exc import SQLAlchemyError
         self.seed_long_chat()
         service,calls,_=self.runtime(answers=['Summary'])
-        with patch('ruvie.services.conversations.ConversationService.save_context_checkpoint',side_effect=SQLAlchemyError('PRIVATE DB')):
+        with patch('ruvie.services.chat.conversations.ConversationService.save_context_checkpoint',side_effect=SQLAlchemyError('PRIVATE DB')):
             events=list(service.start('owner','Next','checkpoint-db-failure','model','chat'))
         self.assertEqual(events[-1].data['code'],'history_unavailable')
         self.assertFalse(any(e.event in {'delta','completed'} for e in events))
@@ -678,7 +678,7 @@ class ErrorPersistenceFaultTests(_ContextRuntimeFixture):
     def test_database_failure_recording_context_error_still_emits_safe_history_error(self):
         from unittest.mock import patch
         from sqlalchemy.exc import SQLAlchemyError
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         service,_,_=self.runtime()
         original=ConversationService.persist
         def fail_error(instance,*args,**kwargs):
@@ -695,7 +695,7 @@ class ActualInputProvenanceTests(_LongContextFixture):
         from test_f004_005_chat import ChatTests
         from ruvie.models import AccessGrant
         from ruvie.models.chat import ChatGenerationAttempt, ChatAttemptSource, ChatAttemptContextSource
-        from ruvie.services.conversations import ConversationService
+        from ruvie.services.chat.conversations import ConversationService
         from sqlalchemy import select
         ChatTests._seed_documents(self)
         self.db.add(AccessGrant(id='unused-source-grant',resource_id='document-alpha',principal_id='owner'))

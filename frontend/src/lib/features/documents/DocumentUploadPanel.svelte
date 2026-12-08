@@ -1,314 +1,318 @@
 <script lang="ts">
   import { i18n, formatFileSize } from '../../i18n/index.ts';
-  import type { UiMessage } from '../../i18n/messages.ts';
-  import type { ProjectSummary, RevisionStatus } from './documents-api.ts';
-  let {
-    projects,
-    projectsLoading,
-    projectsError,
-    selectedProjectId = $bindable(),
-    uploadTitle = $bindable(),
-    uploadSoftware = $bindable(),
-    uploadSoftwareVersion = $bindable(),
-    selectedFile = $bindable(),
-    uploadBusy,
-    uploadError,
-    uploadStatus,
-    uploadTimedOut,
-    statusRefreshing,
-    onsubmit,
-    onrefresh,
-    onprojectsreload,
-  }: {
-    projects: ProjectSummary[];
-    projectsLoading: boolean;
-    projectsError: UiMessage | null;
-    selectedProjectId: string;
-    uploadTitle: string;
-    uploadSoftware: string;
-    uploadSoftwareVersion: string;
-    selectedFile: File | null;
-    uploadBusy: boolean;
-    uploadError: UiMessage | null;
-    uploadStatus: RevisionStatus | null;
-    uploadTimedOut: boolean;
-    statusRefreshing: boolean;
-    onsubmit: (event: SubmitEvent) => void;
-    onrefresh: () => void;
-    onprojectsreload: () => void;
-  } = $props();
-  function uploadStatusLabel(status: RevisionStatus['status']) {
-    return {
-      pending: $i18n.t('upload.status.pending'),
-      running: $i18n.t('upload.status.running'),
-      ready: $i18n.t('upload.status.ready'),
-      failed: $i18n.t('upload.status.failed'),
-    }[status];
+  import Icon from '../../shared/Icon.svelte';
+  import type { createCompanyDocumentsState } from './company-documents-state.svelte.ts';
+
+  // The Documents owner keeps the draft, so closing the dialog does not lose it.
+  let { documents }: { documents: ReturnType<typeof createCompanyDocumentsState> } = $props();
+  let fileInput: HTMLInputElement;
+  let dragging = $state(false);
+  // While the request runs, every control that could change or close the draft is locked.
+  const sending = $derived(documents.uploadPhase === 'sending');
+
+  /** Pass the picker's files to the owner, then clear the input. */
+  function chooseFile(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    documents.selectFiles(input.files ?? []);
+    // Clearing the value lets the same file fire `change` again after it was removed.
+    input.value = '';
+  }
+
+  /** Allow a drop and show the drop highlight. */
+  function dragOver(event: DragEvent) {
+    event.preventDefault();
+    dragging = true;
+  }
+
+  /** Remove the highlight only when the pointer leaves the whole drop area. */
+  function dragLeave(event: DragEvent) {
+    const area = event.currentTarget as HTMLElement;
+    if (!area.contains(event.relatedTarget as Node | null)) dragging = false;
+  }
+
+  /** Pass dropped files to the owner; several files are rejected there, not trimmed here. */
+  function dropFiles(event: DragEvent) {
+    event.preventDefault();
+    dragging = false;
+    documents.selectFiles(event.dataTransfer?.files ?? []);
+  }
+
+  /** Send the draft; the owner checks it first and ignores a second submit while sending. */
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    void documents.submitUpload();
   }
 </script>
 
-<section class="upload-panel" aria-labelledby="upload-heading">
-  <div class="upload-heading">
-    <div>
-      <p class="eyebrow">{$i18n.t('upload.eyebrow')}</p>
-      <h2 id="upload-heading">{$i18n.t('upload.heading')}</h2>
-    </div>
-    <p>{$i18n.t('upload.support')}</p>
-  </div>
-  {#if projectsError}<p class="upload-error" role="alert">
-      {$i18n.message(projectsError)}
-      <button type="button" onclick={onprojectsreload}>{$i18n.t('common.retry')}</button>
-    </p>{/if}
-  {#if !projectsLoading && projects.length === 0 && !projectsError}
-    <p class="upload-note">{$i18n.t('upload.empty')}</p>
-  {:else}
-    <form class="upload-form" {onsubmit}>
-      <label
-        >{$i18n.t('upload.project')}
-        <select
-          aria-label={$i18n.t('upload.project')}
-          required
-          bind:value={selectedProjectId}
-          disabled={projectsLoading || uploadBusy}
-        >
-          <option value="" disabled
-            >{projectsLoading
-              ? $i18n.t('upload.loadingProjects')
-              : $i18n.t('upload.chooseProject')}</option
-          >
-          {#each projects as project (project.id)}<option value={project.id}
-              >{project.name} · {project.code}</option
-            >{/each}
-        </select>
-      </label>
-      <label
-        >{$i18n.t('upload.title')}<input
-          required
-          maxlength="500"
-          bind:value={uploadTitle}
-          disabled={uploadBusy}
-        /></label
+<form novalidate aria-busy={sending} onsubmit={submit}>
+  <fieldset class="body" disabled={sending}>
+    <p class="scope">
+      <Icon name="building" size={18} />
+      <span
+        ><span class="sr-only">{$i18n.t('documents.upload.scopeLabel')}: </span>{$i18n.t(
+          'documents.upload.scope',
+        )}</span
       >
-      <label
-        >{$i18n.t('upload.software')}<input
-          required
-          maxlength="255"
-          bind:value={uploadSoftware}
-          disabled={uploadBusy}
-        /></label
+    </p>
+
+    <div class="field">
+      <!-- The whole drop area is one button: a large target that also opens the picker. -->
+      <button
+        type="button"
+        class="drop"
+        class:dragging
+        data-dialog-initial-focus
+        aria-label={$i18n.t('documents.upload.drop')}
+        aria-describedby={documents.fileError
+          ? 'upload-file-help upload-file-error'
+          : 'upload-file-help'}
+        ondragenter={dragOver}
+        ondragover={dragOver}
+        ondragleave={dragLeave}
+        ondrop={dropFiles}
+        onclick={() => fileInput.click()}
       >
-      <label
-        >{$i18n.t('upload.version')}<input
-          required
-          maxlength="255"
-          bind:value={uploadSoftwareVersion}
-          disabled={uploadBusy}
-        /></label
-      >
-      <label class="upload-file"
-        >{$i18n.t('upload.file')}<input
-          required
-          type="file"
-          accept=".pdf,.txt,application/pdf,text/plain"
-          onchange={(event) =>
-            (selectedFile = (event.currentTarget as HTMLInputElement).files?.[0] ?? null)}
-          disabled={uploadBusy}
-        /></label
-      >
-      {#if selectedFile}
-        <!-- File card structure/glyph from references/.../common/FileItem.svelte.
-           Selected browser file only: no content URL, preview, or download. -->
-        <div class="file-card">
-          <span class="file-icon" aria-hidden="true">
-            {#if uploadBusy}<span class="status-dot"></span>{:else}
-              <svg viewBox="0 0 24 24" fill="currentColor"
-                ><path
-                  fill-rule="evenodd"
-                  d="M5.625 1.5c-1.036 0-1.875.84-1.875 1.875v17.25c0 1.035.84 1.875 1.875 1.875h12.75c1.035 0 1.875-.84 1.875-1.875V12.75A3.75 3.75 0 0 0 16.5 9h-1.875a1.875 1.875 0 0 1-1.875-1.875V5.25A3.75 3.75 0 0 0 9 1.5H5.625ZM7.5 15a.75.75 0 0 1 .75-.75h7.5a.75.75 0 0 1 0 1.5h-7.5A.75.75 0 0 1 7.5 15Zm.75 2.25a.75.75 0 0 0 0 1.5H12a.75.75 0 0 0 0-1.5H8.25Z"
-                  clip-rule="evenodd"
-                /><path
-                  d="M12.971 1.816A5.23 5.23 0 0 1 14.25 5.25v1.875c0 .207.168.375.375.375H16.5a5.23 5.23 0 0 1 3.434 1.279 9.768 9.768 0 0 0-6.963-6.963Z"
-                /></svg
-              >
-            {/if}
-          </span>
-          <div>
-            <strong>{selectedFile.name}</strong><small
-              >{selectedFile.type || $i18n.t('upload.file')} · {formatFileSize(
-                selectedFile.size,
-                $i18n.locale,
-              )}</small
-            >
+        <Icon name="upload" size={22} />
+        <span>{$i18n.t('documents.upload.drop')}</span>
+        <small id="upload-file-help">{$i18n.t('documents.upload.support')}</small>
+      </button>
+      <input
+        bind:this={fileInput}
+        type="file"
+        accept=".pdf,.txt,application/pdf,text/plain"
+        tabindex="-1"
+        hidden
+        onchange={chooseFile}
+      />
+
+      {#if documents.draftFile}
+        <!-- Local file name and size only: no URL, preview or download. -->
+        <div class="file-row">
+          <Icon name="documents" size={20} />
+          <div class="file-meta">
+            <strong>{documents.draftFile.name}</strong>
+            <small>{formatFileSize(documents.draftFile.size, $i18n.locale)}</small>
           </div>
+          <button
+            type="button"
+            class="icon-button"
+            aria-label={$i18n.t('documents.upload.remove')}
+            title={$i18n.t('documents.upload.remove')}
+            onclick={() => documents.removeFile()}
+          >
+            <Icon name="close" size={18} />
+          </button>
         </div>
       {/if}
-      <button
-        class="upload-submit"
-        type="submit"
-        disabled={uploadBusy ||
-          statusRefreshing ||
-          projectsLoading ||
-          !projects.length ||
-          !selectedFile ||
-          !selectedProjectId}
-        >{uploadBusy ? $i18n.t('upload.uploading') : $i18n.t('upload.submit')}</button
-      >
-    </form>
-  {/if}
-  {#if uploadStatus}
-    <div class="upload-status" role="status">
-      <span>{uploadStatusLabel(uploadStatus.status)}</span>
-      {#if uploadStatus.status === 'failed' && uploadStatus.error_code}<span
-          >{$i18n.t('upload.errorCode', { code: uploadStatus.error_code })}</span
-        >{/if}
-      {#if (uploadTimedOut || uploadError) && uploadStatus.status !== 'ready' && uploadStatus.status !== 'failed'}{#if uploadTimedOut}<span
-            >{$i18n.t('upload.continuing')}</span
-          >{/if}<button type="button" onclick={onrefresh} disabled={statusRefreshing}
-          >{statusRefreshing ? $i18n.t('upload.refreshing') : $i18n.t('upload.refresh')}</button
-        >{/if}
+      {#if documents.fileError}
+        <p id="upload-file-error" class="error" role="alert">
+          {$i18n.t(`documents.upload.errors.${documents.fileError}`)}
+        </p>
+      {/if}
     </div>
-  {/if}
-  {#if uploadError}<p class="upload-error" role="alert">{$i18n.message(uploadError)}</p>{/if}
-</section>
+
+    <div class="field">
+      <label class="label" for="upload-title">{$i18n.t('documents.upload.title')}</label>
+      <input
+        id="upload-title"
+        type="text"
+        value={documents.draftTitle}
+        aria-invalid={documents.titleError !== null}
+        aria-describedby={documents.titleError ? 'upload-title-error' : undefined}
+        oninput={(event) => documents.setTitle(event.currentTarget.value)}
+      />
+      {#if documents.titleError}
+        <p id="upload-title-error" class="error" role="alert">
+          {$i18n.t(`documents.upload.errors.${documents.titleError}`)}
+        </p>
+      {/if}
+    </div>
+
+    {#if documents.uploadPhase === 'unknown'}
+      <p class="notice" role="alert">{$i18n.t('documents.upload.unknown')}</p>
+    {/if}
+    {#if documents.formError}
+      <p class="error" role="alert">
+        {$i18n.t(`documents.upload.errors.${documents.formError}`)}
+      </p>
+    {/if}
+  </fieldset>
+
+  <footer>
+    <button
+      type="button"
+      class="text-button"
+      disabled={sending}
+      onclick={() => documents.closeUpload()}
+    >
+      {$i18n.t('documents.upload.cancel')}
+    </button>
+    <button class="primary" type="submit" disabled={sending}>
+      <Icon name="upload" size={18} />
+      {$i18n.t(sending ? 'documents.upload.sending' : 'documents.upload.submit')}
+    </button>
+  </footer>
+</form>
 
 <style>
-  .upload-panel {
-    flex: none;
-    width: min(calc(100% - 48px), var(--form-width));
-    margin: 24px auto;
-    padding: calc(3 * var(--space));
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
+  .body {
+    display: grid;
+    gap: 1rem;
+    padding: 1rem;
   }
-  .upload-heading {
+  .scope {
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 8px;
-    flex-direction: column;
-  }
-  .upload-heading h2 {
-    margin: 0;
-    font-size: 19px;
-    letter-spacing: -0.02em;
-  }
-  .upload-heading .eyebrow {
-    margin-bottom: 5px;
-  }
-  .upload-heading > p,
-  .upload-note {
+    align-items: center;
+    gap: 0.5rem;
     margin: 0;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 14px;
   }
-  .upload-form {
+  .field {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 11px;
-    margin-top: 14px;
-    align-items: end;
-  }
-  .upload-form label {
-    display: grid;
-    gap: 6px;
-    color: var(--muted);
-    font-size: 12px;
-    font-weight: 600;
-  }
-  .upload-form input,
-  .upload-form select {
+    gap: 0.5rem;
     min-width: 0;
-    min-height: 44px;
-    padding: 8px 10px;
+  }
+  .label {
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .drop {
+    display: grid;
+    justify-items: center;
+    gap: 0.25rem;
+    width: 100%;
+    padding: 1.25rem;
+    border: 1px dashed var(--border);
+    background: transparent;
+    color: var(--ink);
+    text-align: center;
+  }
+  .drop small {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .drop:hover,
+  .drop.dragging {
+    border-color: var(--focus-color);
+    background: var(--soft);
+  }
+  .file-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0 0 0 0.75rem;
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: 6px;
+    color: var(--muted);
+  }
+  .file-meta {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .file-meta strong {
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .file-meta small {
+    font-size: 13px;
+  }
+  .error {
+    margin: 0;
+    color: var(--error);
+    font-size: 14px;
+  }
+  /* The fieldset only groups the controls to disable them; drop its default frame. */
+  fieldset.body {
+    min-width: 0;
+    margin: 0;
+    border: 0;
+  }
+  .notice {
+    margin: 0;
+    padding: 0.5rem 0.75rem;
+    border-left: 3px solid var(--focus-color);
+    background: var(--soft);
+    color: var(--ink);
+    font-size: 14px;
+  }
+  footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    border-top: 1px solid var(--border);
+  }
+  input[type='text'],
+  button {
+    min-height: 44px;
+    box-sizing: border-box;
+    padding: 0 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
     background: var(--surface);
     color: var(--ink);
     font: inherit;
-    font-weight: 400;
-  }
-  .upload-form .upload-file input {
-    padding: 5px;
-  }
-  .upload-submit {
-    min-height: 44px;
-    border: 0;
-    border-radius: var(--radius);
-    background: var(--accent);
-    color: var(--surface);
-    font-weight: 650;
-    justify-self: start;
-    padding: 10px 24px;
-  }
-  .upload-submit:disabled {
-    opacity: 0.55;
-  }
-  .upload-status {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-top: 12px;
-    color: var(--accent);
-    font-size: 13px;
-  }
-  .upload-status button,
-  .upload-error button {
-    min-height: 44px;
-    min-width: 44px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 6px 9px;
-    background: var(--surface);
-    color: var(--accent);
-  }
-  .upload-error {
-    margin: 12px 0 0;
-    color: var(--error);
-    font-size: 13px;
-  }
-  .upload-note {
-    margin-top: 12px;
-  }
-  .upload-file,
-  .file-card {
-    grid-column: 1 / -1;
-  }
-  .file-card {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    padding: 12px;
-    background: var(--soft);
-    border-radius: var(--radius);
-    overflow-wrap: anywhere;
-  }
-  .file-icon {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 40px;
-    height: 40px;
-    border-radius: var(--radius);
-    background: var(--surface);
-  }
-  .file-icon svg {
-    width: 20px;
-    height: 20px;
-  }
-  .file-card div {
-    min-width: 0;
-  }
-  strong {
-    display: block;
     font-size: 14px;
+  }
+  input[type='text'] {
+    width: 100%;
+    background: var(--paper);
+  }
+  input[aria-invalid='true'] {
+    border-color: var(--error);
+  }
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    cursor: pointer;
+  }
+  .icon-button {
+    width: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+  }
+  .icon-button:hover,
+  .text-button:hover {
+    background: var(--soft);
+    color: var(--ink);
+  }
+  .text-button {
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+  }
+  .primary {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--send-ink);
     font-weight: 600;
   }
-  small {
-    display: block;
-    color: var(--muted);
-    margin-top: 4px;
-    font-size: 12px;
+  .primary:hover {
+    background: var(--accent-hover);
+  }
+  button:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  input:focus-visible,
+  button:focus-visible {
+    outline: 2px solid var(--focus-color);
+    outline-offset: 2px;
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 </style>

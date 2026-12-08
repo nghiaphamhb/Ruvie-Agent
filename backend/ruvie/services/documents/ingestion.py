@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from ruvie.config import EmbeddingProfile
 from ruvie.models import DocumentChunk, DocumentRevision, IngestionJob, IngestionJobState, RevisionIngestionState
-from ruvie.services.documents.upload import BlobStore
+from ruvie.adapters.blob_storage import BlobStore
 
 
 class EmbeddingAdapter(Protocol):

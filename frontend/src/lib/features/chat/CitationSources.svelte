@@ -1,7 +1,7 @@
 <script lang="ts">
   import { i18n } from '../../i18n/index.ts';
-  import type { Citation } from './chat-api.ts';
-  import SourceDetails from '../../shared/SourceDetails.svelte';
+  import type { Citation } from '../documents/citations/citation.ts';
+  import SourceDetails from '../documents/citations/SourceDetails.svelte';
   import SurfaceDialog from '../../shared/SurfaceDialog.svelte';
   let { citations }: { citations: Citation[] } = $props();
   let expanded = $state(false),

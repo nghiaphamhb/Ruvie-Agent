@@ -40,7 +40,7 @@ const sampleModels = [
 
 async function loadEditor() {
   const url = new URL(
-    '../src/lib/features/llm/OrganizationModelPolicyEditor.svelte',
+    '../src/lib/features/ai/connections/OrganizationModelPolicyEditor.svelte',
     import.meta.url,
   );
   const source = await readFile(url, 'utf8');

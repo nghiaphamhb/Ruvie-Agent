@@ -144,25 +144,21 @@ test('binary file sizes retain boundaries and locale decimals', async () => {
   assert.equal(formatFileSize(1048576, 'en-US'), '1.0 MiB');
 });
 test('API failures carry safe message keys instead of frozen translated strings', async () => {
-  const { LlmApiError } = await import('../src/lib/features/llm/llm-api.ts');
+  const { LlmApiError } = await import('../src/lib/features/ai/models/models-api.ts');
   assert.deepEqual(new LlmApiError(502).uiMessage, { key: 'llm.errors.providerUnavailable' });
-  const { DocumentsApiError } = await import('../src/lib/features/documents/documents-api.ts');
-  assert.deepEqual(new DocumentsApiError(401).uiMessage, { key: 'common.errors.session' });
   const { ChatApiError } = await import('../src/lib/features/chat/chat-api.ts');
   assert.deepEqual(new ChatApiError('interrupted').uiMessage, { key: 'chat.errors.interrupted' });
 });
 
 test('safe error keys translate in all locales without depending on the DOM', async () => {
   const { initI18n, setLocale, i18n } = await core();
-  const { LlmApiError } = await import('../src/lib/features/llm/llm-api.ts');
-  const { DocumentsApiError } = await import('../src/lib/features/documents/documents-api.ts');
+  const { LlmApiError } = await import('../src/lib/features/ai/models/models-api.ts');
   const { ChatApiError } = await import('../src/lib/features/chat/chat-api.ts');
   const { message } = await import('../src/lib/i18n/messages.ts');
   const errors = [
     message('auth.errors.credentials'),
     message('common.errors.network'),
     ...[401, 403, 422, 502, 503].map((status) => new LlmApiError(status).uiMessage),
-    new DocumentsApiError(500).uiMessage,
     ...[
       'auth_required',
       'invalid_request',

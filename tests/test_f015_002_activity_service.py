@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from ruvie.contracts.admin import SetAccountActivityRequest
 from ruvie.models import AuditEvent, AuthSession, Base, User
-from ruvie.services.admin import AdminAccountService, LastActiveAdmin
+from ruvie.services.accounts import AdminAccountService, LastActiveAdmin
 
 
 class AccountActivityServiceTests(unittest.TestCase):
@@ -48,7 +48,7 @@ class AccountActivityServiceTests(unittest.TestCase):
     def test_audit_failure_rolls_back_deactivation_and_session_removal(self):
         from unittest.mock import patch
         with self.factory() as db:
-            with patch('ruvie.services.admin.AuditEventWriter.append', side_effect=RuntimeError('audit failure')):
+            with patch('ruvie.services.accounts.AuditEventWriter.append', side_effect=RuntimeError('audit failure')):
                 with self.assertRaises(RuntimeError):
                     AdminAccountService(db).set_account_activity('admin', 'target', SetAccountActivityRequest(is_active=False))
         with self.factory() as db:

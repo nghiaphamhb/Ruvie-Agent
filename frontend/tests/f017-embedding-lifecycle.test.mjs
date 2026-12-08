@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadState, json } from './state-loader.mjs';
 test('switching panels keeps draft credentials but invalidates pending probe', async () => {
-  const mod = await loadState('../src/lib/features/embedding/embedding-state.svelte.ts');
+  const mod = await loadState('../src/lib/features/ai/connections/embedding-state.svelte.ts');
   const state = mod.createEmbeddingState({
     csrfToken: 'csrf',
     onexpired() {},
@@ -43,7 +43,7 @@ test('switching panels keeps draft credentials but invalidates pending probe', a
 });
 
 test('failed metadata reload preserves an unsaved embedding URL and key', async () => {
-  const mod = await loadState('../src/lib/features/embedding/embedding-state.svelte.ts');
+  const mod = await loadState('../src/lib/features/ai/connections/embedding-state.svelte.ts');
   const state = mod.createEmbeddingState({
     csrfToken: 'csrf',
     onexpired() {},

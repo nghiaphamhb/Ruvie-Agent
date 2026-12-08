@@ -13,7 +13,9 @@ const metadata = {
   updated_at: null,
 };
 async function owner(callbacks = {}) {
-  const module = await loadState('../src/lib/features/llm/organization-llm-state.svelte.ts');
+  const module = await loadState(
+    '../src/lib/features/ai/connections/organization-llm-state.svelte.ts',
+  );
   assert.ok(module, 'organization state is missing');
   return module.createOrganizationLlmState({
     csrfToken: 'csrf',

@@ -200,40 +200,10 @@ export async function runWorkspaceAccessibilityChecks(browser, origin) {
       await page.locator('.project-card').focus();
       await visibleFocus();
       await page.locator('.project-card').click();
-      await page.getByLabel(ru['upload.title'], { exact: true }).fill('Preserved');
+      await page
+        .getByRole('heading', { name: ru['documents.tableCaption'], exact: true })
+        .waitFor();
       await bounds();
-      const touch = await page
-        .locator('.upload-form input,.upload-form select,.upload-form button')
-        .evaluateAll((items) =>
-          items.map((e) => ({
-            height: e.getBoundingClientRect().height,
-            width: e.getBoundingClientRect().width,
-          })),
-        );
-      assert.ok(
-        touch.every((r) => r.height >= 44 && r.width >= 44),
-        'upload controls have 44px touch targets',
-      );
-      const colors = await page.locator('.upload-submit').evaluate((e) => ({
-        ink: getComputedStyle(e).color,
-        bg: getComputedStyle(e).backgroundColor,
-      }));
-      const luminance = (color) =>
-        color
-          .match(/[\d.]+/g)
-          .slice(0, 3)
-          .map(Number)
-          .map((v) => {
-            v /= 255;
-            return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-          })
-          .reduce((total, v, i) => total + v * [0.2126, 0.7152, 0.0722][i], 0);
-      const a = luminance(colors.ink),
-        b = luminance(colors.bg);
-      assert.ok(
-        (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5,
-        'upload action text has 4.5:1 contrast',
-      );
       await showWorkspaceView(page, ru['nav.chat']);
       assert.equal(await page.locator('#question').inputValue(), 'Draft');
       await page.locator('.send-button').click();

@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 
 from ruvie.adapters.blob_storage import DEFAULT_BLOB_ROOT, LocalBlobStore
-from ruvie.services.embedding import EmbeddingConnectionService
+from ruvie.services.ai.embedding import EmbeddingConnectionService
 from ruvie.config import load_settings
 from ruvie.database import create_database_engine, create_session_factory
 from ruvie.services.documents.ingestion import DocumentIngestionWorker

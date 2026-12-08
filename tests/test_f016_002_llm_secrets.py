@@ -8,9 +8,9 @@ from unittest.mock import patch
 
 class LlmSecretTests(unittest.TestCase):
     def setUp(self):
-        self.assertIsNotNone(importlib.util.find_spec('ruvie.services.llm_secrets'),
+        self.assertIsNotNone(importlib.util.find_spec('ruvie.services.ai.secrets'),
                              'F016 needs encrypted organization credentials')
-        self.module = importlib.import_module('ruvie.services.llm_secrets')
+        self.module = importlib.import_module('ruvie.services.ai.secrets')
         from cryptography.fernet import Fernet
         self.key = Fernet.generate_key().decode('ascii')
 

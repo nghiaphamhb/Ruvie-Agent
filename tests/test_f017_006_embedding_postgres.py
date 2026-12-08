@@ -11,8 +11,8 @@ from alembic.config import Config
 from sqlalchemy import select, text
 from ruvie import models
 from ruvie.contracts.embedding import EmbeddingConnectionRequest
-from ruvie.services.embedding import EmbeddingConnectionService
-from ruvie.services.llm import LlmConfigurationConflict
+from ruvie.services.ai.embedding import EmbeddingConnectionService
+from ruvie.services.ai.llm import LlmConfigurationConflict
 import test_f005_007_e2e as fixtures
 
 
@@ -84,7 +84,7 @@ class EmbeddingPostgresTests(unittest.TestCase):
 import sys
 from ruvie.config import Settings,EmbeddingProfile
 from ruvie.database import create_database_engine,create_session_factory
-from ruvie.services.embedding import EmbeddingConnectionService
+from ruvie.services.ai.embedding import EmbeddingConnectionService
 settings=Settings(sys.argv[1],EmbeddingProfile('baai/bge-m3',1024,'cosine'),None,None,
                   llm_settings_encryption_key=sys.stdin.readline().strip())
 engine=create_database_engine(settings.database_url)

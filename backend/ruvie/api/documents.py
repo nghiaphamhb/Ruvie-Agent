@@ -1,3 +1,4 @@
+from ruvie.adapters.blob_storage import BlobStore
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -9,15 +10,15 @@ from ruvie.config import Settings
 from ruvie.contracts.documents import RetrievalBody
 from ruvie.dependencies import get_authenticated_user_id, get_blob_store, get_query_embedder, get_session, get_settings
 from ruvie.services.documents.upload import (
-    BlobStore,
     DocumentUploadService,
     UploadAuthorizationError,
     UploadRequest,
     UploadValidationError,
+    detect_mime_type,
 )
 from ruvie.services.documents.status import DocumentStatusService
-from ruvie.services.documents.retrieval import DocumentRetrievalService
-from ruvie.services.embedding import EmbeddingUnavailableError
+from ruvie.services.documents.retrieval import DocumentQueryService
+from ruvie.services.ai.embedding import EmbeddingUnavailableError
 
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -45,7 +46,7 @@ async def upload_document(
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="file too large")
     try:
-        mime_type = _detect_mime_type(content)
+        mime_type = detect_mime_type(content)
         filename = Path((file.filename or "").replace("\\", "/")).name
         if len(filename) > 255:
             raise UploadValidationError("filename is too long")
@@ -62,19 +63,6 @@ async def upload_document(
         "job_id": result.job_id,
         "status": "pending",
     }
-
-
-def _detect_mime_type(content: bytes) -> str:
-    """Detect PDF bytes or valid UTF-8 text; do not trust the uploaded Content-Type."""
-    if content.startswith(b"%PDF-"):
-        return "application/pdf"
-    try:
-        text = content.decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise UploadValidationError("file must be PDF or UTF-8 text") from error
-    if not text or any((ord(char) < 32 and char not in "\t\n\r") or 127 <= ord(char) <= 159 for char in text):
-        raise UploadValidationError("file must be PDF or UTF-8 text")
-    return "text/plain"
 
 
 @router.get("/revisions/{revision_id}/status")
@@ -101,7 +89,7 @@ def retrieve_chunks(
     if not body.query.strip():
         raise HTTPException(status_code=422, detail="query is required")
     try:
-        hits = DocumentRetrievalService(session, embedder).retrieve(user_id, body.query, body.limit)
+        hits = DocumentQueryService(session, embedder).retrieve(user_id, body.query, body.limit)
     except EmbeddingUnavailableError:
         raise HTTPException(503, detail={'code':'embedding_unavailable'}) from None
     return [

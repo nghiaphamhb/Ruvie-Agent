@@ -24,7 +24,7 @@ class ApiContractTests(unittest.TestCase):
             for error in (NetworkConfigurationPendingError(), ProxyUnavailableError(),
                           InvalidNetworkConfiguration()):
                 with self.subTest(error=type(error).__name__), patch(
-                    'ruvie.services.embedding.EmbeddingConnectionService.resolve_embedder',
+                    'ruvie.services.ai.embedding.EmbeddingConnectionService.resolve_embedder',
                     side_effect=error,
                 ):
                     response = client.post('/documents/retrieve', json={'query': 'guide', 'limit': 3})

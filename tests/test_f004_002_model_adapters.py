@@ -58,20 +58,6 @@ class ModelAdapterTests(unittest.TestCase):
 
         self.assertEqual(list(adapter.stream([{"role": "user", "content": "Hello"}])), ["Hello", " world"])
 
-    def test_factories_use_only_server_settings(self) -> None:
-        from ruvie.config import EmbeddingProfile, EmbeddingProviderSettings, LlmProviderSettings, Settings
-        from ruvie.adapters.embedding import OpenAICompatibleQueryEmbedder, create_query_embedder
-        from ruvie.adapters.llm import OpenAICompatibleLlmAdapter, create_llm_adapter
-
-        settings = Settings(
-            "postgresql://localhost/ruvie",
-            EmbeddingProfile("BAAI/bge-m3", 1024, "cosine"),
-            EmbeddingProviderSettings("https://embeddings.example.test/v1", "embedding-secret"),
-            LlmProviderSettings("https://llm.example.test/v1", "chat-model", "llm-secret"),
-        )
-
-        self.assertIsInstance(create_query_embedder(settings), OpenAICompatibleQueryEmbedder)
-        self.assertIsInstance(create_llm_adapter(settings), OpenAICompatibleLlmAdapter)
 
 
 if __name__ == "__main__":

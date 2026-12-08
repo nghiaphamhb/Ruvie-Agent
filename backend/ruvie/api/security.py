@@ -63,17 +63,28 @@ class AccountCreationRoute(APIRoute):
 
 
 def check_origin(request: Request, settings: Settings) -> None:
-    """Allow writes only from configured browser origins; missing/invalid Origin is 403."""
+    """Allow writes only from configured browser origins.
+
+    Raises:
+        HTTPException: 403 with ``{"code": "origin_not_allowed"}`` when Origin is
+            missing or not configured.
+    """
     origin = request.headers.get("origin", "").rstrip("/")
     if not origin or origin not in settings.auth_allowed_origins:
-        raise HTTPException(status_code=403, detail="origin not allowed")
+        raise HTTPException(status_code=403, detail={"code": "origin_not_allowed"})
 
 
 def verify_csrf(request: Request, user_id: str, session: Session) -> None:
-    """Match the session user and X-CSRF-Token; reject missing/invalid credentials."""
+    """Match the session cookie user and the X-CSRF-Token header.
+
+    Raises:
+        HTTPException: 401 with ``{"code": "authentication_required"}`` when the
+            cookie session is missing, invalid or belongs to another user; 403 with
+            ``{"code": "csrf_invalid"}`` when the token does not match.
+    """
     token = request.cookies.get("ruvie_session")
     resolved = AuthService(session).resolve_session(token) if token else None
     if resolved is None or resolved.user.id != user_id:
-        raise HTTPException(status_code=401, detail="authentication required")
+        raise HTTPException(status_code=401, detail={"code": "authentication_required"})
     if not AuthService.verify_csrf(resolved.csrf_token, request.headers.get("x-csrf-token")):
-        raise HTTPException(status_code=403, detail="csrf validation failed")
+        raise HTTPException(status_code=403, detail={"code": "csrf_invalid"})

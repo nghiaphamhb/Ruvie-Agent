@@ -1,5 +1,5 @@
 /** Private history HTTP boundary. Never persist chat data in browser storage. */
-import type { Citation } from './chat-api.ts';
+import type { Citation } from '../documents/citations/citation.ts';
 export type Conversation = {
   id: string;
   title: string;

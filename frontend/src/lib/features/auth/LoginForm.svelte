@@ -2,7 +2,7 @@
   import { onDestroy, tick } from 'svelte';
   import { i18n } from '../../i18n/index.ts';
   import { validateLogin, type AuthFieldErrors } from './auth-form.ts';
-  import PasswordField from './PasswordField.svelte';
+  import PasswordField from '../../shared/PasswordField.svelte';
   let {
     busy,
     email = $bindable(''),

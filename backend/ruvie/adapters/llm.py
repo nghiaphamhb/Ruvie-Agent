@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ruvie.config import LlmProviderSettings, Settings
+from ruvie.config import LlmProviderSettings
 from ruvie.adapters.network import ProxyNetworkBackend, ProxyUnavailableError
 
 
@@ -305,14 +305,3 @@ class OpenAICompatibleLlmAdapter:
         if not output:
             raise ValueError("empty completion output")
         return output
-
-
-def create_llm_adapter(settings: Settings, client: httpx.Client | None = None) -> LlmAdapter:
-    """Build the current server chat adapter; reject missing LLM settings."""
-    if settings.llm is None:
-        raise RuntimeError("LLM provider is not configured")
-    return OpenAICompatibleLlmAdapter(
-        settings.llm, client,
-        allowed_local_origins=settings.llm_allowed_local_origins,
-        proxy_url=None,  # Legacy settings never select the runtime route.
-    )

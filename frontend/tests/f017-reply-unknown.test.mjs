@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadState, json } from './state-loader.mjs';
 test('unknown reply apply rereads metadata without claiming its own commit or retrying PUT', async () => {
-  const mod = await loadState('../src/lib/features/llm/organization-llm-state.svelte.ts');
+  const mod = await loadState(
+    '../src/lib/features/ai/connections/organization-llm-state.svelte.ts',
+  );
   const state = mod.createOrganizationLlmState({
     csrfToken: 'csrf',
     onexpired() {},

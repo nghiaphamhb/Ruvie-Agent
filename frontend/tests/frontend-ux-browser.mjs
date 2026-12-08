@@ -149,10 +149,6 @@ try {
         { chunk_id: 'ch', document_id: 'd', text: 'Readable <script>excerpt</script>', citation },
       ]);
     }
-    if (pathname === '/documents/upload')
-      return json({ document_id: 'd', revision_id: 'r', job_id: 'j', status: 'pending' }, 202);
-    if (pathname === '/documents/revisions/r/status')
-      return json({ revision_id: 'r', status: 'ready', error_code: null });
     return route.continue();
   });
   await page.goto(origin);
@@ -185,6 +181,14 @@ try {
     e.dispatchEvent(new Event('scroll'));
   });
   await page.locator('.jump-bottom').waitFor();
+  const latest = page.getByRole('button', { name: 'Xuống cuối', exact: true });
+  assert.equal(await latest.locator('svg').count(), 1);
+  assert.equal((await latest.textContent()).trim(), '');
+  await latest.hover();
+  await page.getByRole('tooltip', { name: 'Xuống cuối', exact: true }).waitFor();
+  await latest.focus();
+  await page.getByRole('tooltip', { name: 'Xuống cuối', exact: true }).waitFor();
+  checks += 4;
   streams[0].send('delta', { text: '\n\nReader tail' });
   await page.getByText('Reader tail', { exact: true }).waitFor();
   assert.equal(await page.locator('.conversation').evaluate((e) => e.scrollTop), 0);
@@ -204,7 +208,29 @@ try {
   assert.ok((await page.locator('.answer').innerText()).includes('Technical answer'));
   assert.equal(await page.locator('.sources').count(), 0);
   checks += 2;
-  await page.getByRole('button', { name: 'Thử lại câu trả lời', exact: true }).click();
+  const actions = page.getByRole('button', { name: 'Thao tác câu trả lời', exact: true });
+  assert.equal(await actions.locator('svg').count(), 1);
+  await actions.hover();
+  await page.getByRole('tooltip', { name: 'Thao tác câu trả lời', exact: true }).waitFor();
+  await actions.click();
+  const actionMenu = page.getByRole('menu', { name: 'Thao tác câu trả lời', exact: true });
+  await actionMenu.waitFor();
+  assert.equal(await actions.getAttribute('aria-expanded'), 'true');
+  const retry = actionMenu.getByRole('menuitem', { name: 'Thử lại câu trả lời', exact: true });
+  assert.equal(await retry.evaluate((e) => e === document.activeElement), true);
+  await retry.press('ArrowDown');
+  assert.equal(await retry.evaluate((e) => e === document.activeElement), true);
+  await retry.press('Escape');
+  await actionMenu.waitFor({ state: 'hidden' });
+  assert.equal(await actions.evaluate((e) => e === document.activeElement), true);
+  await actions.press('Enter');
+  await actionMenu.waitFor();
+  await page.locator('#question').click();
+  await actionMenu.waitFor({ state: 'hidden' });
+  await actions.click();
+  await retry.press('Enter');
+  await actionMenu.waitFor({ state: 'hidden' });
+  checks += 8;
   await page.waitForFunction(() => document.querySelector('.response-status'));
   await page.waitForFunction(() => document.querySelector('.answer h1'));
   assert.equal(requests.length, 2);
@@ -214,11 +240,25 @@ try {
   checks += 3;
   streams[1].send('citations', { citations: [citation] });
   streams[1].finish();
-  await page.getByRole('button', { name: 'Trả lời lại', exact: true }).waitFor();
+  await actions.waitFor();
+  await actions.click();
+  await actionMenu.getByRole('menuitem', { name: 'Trả lời lại', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Sao chép code', exact: true }).click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'const x = 1;');
   checks++;
-  await page.getByRole('button', { name: 'Sao chép câu trả lời', exact: true }).click();
+  const copy = page.getByRole('button', { name: 'Sao chép câu trả lời', exact: true });
+  assert.equal(await copy.locator('svg').count(), 1);
+  assert.equal((await copy.textContent()).trim(), '');
+  await copy.hover();
+  await page.getByRole('tooltip', { name: 'Sao chép câu trả lời', exact: true }).waitFor();
+  await copy.focus();
+  await page.getByRole('tooltip', { name: 'Sao chép câu trả lời', exact: true }).waitFor();
+  await copy.press('Escape');
+  await page.getByRole('tooltip').waitFor({ state: 'hidden' });
+  assert.equal(await copy.evaluate((e) => e === document.activeElement), true);
+  await copy.click();
+  checks += 5;
   assert.equal(
     (await page.evaluate(() => navigator.clipboard.readText())).replaceAll(
       String.fromCharCode(13) + String.fromCharCode(10),
@@ -227,6 +267,28 @@ try {
     answer,
   );
   checks++;
+  await mkdir(fileURLToPath(new URL('../../logs/f011/', import.meta.url)), { recursive: true });
+  for (const theme of ['dark', 'light']) {
+    await page
+      .locator('.workspace-shell')
+      .evaluate((e, value) => e.setAttribute('data-theme', value), theme);
+    await actions.click();
+    await actionMenu.waitFor();
+    const bounds = await actionMenu.boundingBox();
+    assert.ok(
+      bounds.x >= 0 &&
+        bounds.y >= 0 &&
+        bounds.x + bounds.width <= 1366 &&
+        bounds.y + bounds.height <= 768,
+    );
+    await page.screenshot({
+      path: fileURLToPath(
+        new URL('../../logs/f011/answer-actions-' + theme + '.png', import.meta.url),
+      ),
+    });
+    await page.keyboard.press('Escape');
+    checks++;
+  }
   await page.evaluate(() =>
     Object.defineProperty(navigator.clipboard, 'writeText', {
       configurable: true,
@@ -266,49 +328,15 @@ try {
   );
   checks++;
   await page.locator('#question').fill('Retained draft');
-  await page.locator('.attach-trigger').click();
-  await page.locator('.upload-dialog').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('.upload-form').count(), 1);
-  checks++;
-  await page.getByLabel('Project', { exact: true }).selectOption('p');
-  await page.getByLabel('Tên tài liệu', { exact: true }).fill('Retained title');
-  await page.getByLabel('Phần mềm', { exact: true }).fill('CAD');
-  await page.getByLabel('Phiên bản', { exact: true }).fill('1');
-  await page
-    .getByLabel('File', { exact: true })
-    .setInputFiles({ name: 'guide.txt', mimeType: 'text/plain', buffer: Buffer.from('guide') });
-  await page.locator('.upload-dialog').press('Escape');
+  assert.equal(await page.locator('.attach-trigger').isDisabled(), true);
+  for (const view of ['Tài liệu', 'Tìm kiếm']) {
+    await showWorkspaceView(page, view);
+    assert.equal(await page.locator('.upload-form,.search-results').count(), 0);
+  }
+  await showWorkspaceView(page, 'Chat');
   assert.equal(await page.locator('#question').inputValue(), 'Retained draft');
-  checks++;
-  await showWorkspaceView(page, 'Tài liệu');
-  assert.equal(
-    await page.getByLabel('File', { exact: true }).evaluate((e) => e.files[0].name),
-    'guide.txt',
-  );
-  checks++;
-  await page.getByRole('button', { name: 'Tải lên', exact: true }).click();
-  await page.getByText('Sẵn sàng', { exact: true }).waitFor();
-  checks++;
-  await showWorkspaceView(page, 'Tìm kiếm');
-  const box = page.getByRole('searchbox');
-  await box.fill('install');
   assert.equal(searches, 0);
-  await box.press('Enter');
-  await page.locator('.search-results button').first().waitFor();
-  assert.equal(searches, 1);
-  await page.locator('.search-results button').first().click();
-  assert.ok(
-    (await page.locator('.search-detail').innerText()).includes(
-      'Readable <script>excerpt</script>',
-    ),
-  );
-  assert.equal(await page.evaluate(() => window.injected), undefined);
-  checks += 3;
-  await openSettings(page, 'general');
-  await page.locator('#account-language').selectOption('ru-RU');
-  await closeSettings(page);
-  assert.equal(await box.inputValue(), 'install');
-  checks++;
+  checks += 4;
   await mkdir(fileURLToPath(new URL('../../logs/f011/', import.meta.url)), { recursive: true });
   await page.screenshot({
     path: fileURLToPath(new URL('../../logs/f011/search-desktop.png', import.meta.url)),
@@ -335,20 +363,7 @@ try {
       path: fileURLToPath(new URL('../../logs/f011/chat-' + size.width + '.png', import.meta.url)),
     });
   }
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.locator('.attach-trigger').click();
-  await page.locator('.upload-dialog').waitFor({ state: 'visible' });
-  assert.equal(
-    await page
-      .locator('.upload-dialog')
-      .evaluate((e) => e.getBoundingClientRect().right <= innerWidth),
-    true,
-  );
-  checks++;
-  await page.screenshot({
-    path: fileURLToPath(new URL('../../logs/f011/upload-zoom.png', import.meta.url)),
-  });
-  await page.locator('.upload-dialog').press('Escape');
+  assert.equal(await page.locator('.attach-trigger').isDisabled(), true);
   await logoutFromMenu(page);
   await page.locator('.auth-page').waitFor();
   assert.equal(await page.locator('.search-results,.upload-dialog,.source-dialog').count(), 0);

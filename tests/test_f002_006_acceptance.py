@@ -10,7 +10,9 @@ from sqlalchemy.orm import Session
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from ruvie.services.retrieval import DocumentRetrievalService
+from ruvie.services.documents.access import DocumentAccessService
+from ruvie.services.documents.retrieval import AuthorizedRetrievalService
+from test_f002_005_audit_events import seed_ready_chunks
 from ruvie.models import AccessGrant, AuditEvent, Base, Document, Membership, Project, Role, RoleCode, User
 
 
@@ -85,11 +87,11 @@ class F002AcceptanceTests(unittest.TestCase):
 
     def test_default_deny_keeps_project_beta_out_of_retrieval_results(self) -> None:
         with Session(self.engine) as session:
-            documents = DocumentRetrievalService.retrieve_documents(session, "user-alpha")
-            denied = DocumentRetrievalService.retrieve_document(session, "user-alpha", "document-beta-private")
+            documents = list(session.scalars(DocumentAccessService.readable_documents_statement(session, "user-alpha")))
+            denied = DocumentAccessService.can_read_document(session, "user-alpha", "document-beta-private")
 
         self.assertEqual([document.id for document in documents], ["document-alpha"])
-        self.assertIsNone(denied)
+        self.assertFalse(denied)
 
     def test_direct_grant_is_limited_to_the_granted_beta_document(self) -> None:
         with Session(self.engine) as session:
@@ -105,24 +107,28 @@ class F002AcceptanceTests(unittest.TestCase):
             )
             session.commit()
 
-            documents = DocumentRetrievalService.retrieve_documents(session, "user-alpha")
-            still_denied = DocumentRetrievalService.retrieve_document(session, "user-alpha", "document-beta-private")
+            documents = list(session.scalars(DocumentAccessService.readable_documents_statement(session, "user-alpha")))
+            still_denied = DocumentAccessService.can_read_document(session, "user-alpha", "document-beta-private")
 
         self.assertEqual([document.id for document in documents], ["document-alpha", "document-beta-grant"])
-        self.assertIsNone(still_denied)
+        self.assertFalse(still_denied)
 
     def test_allow_and_deny_retrievals_append_audit_events(self) -> None:
         with Session(self.engine) as session:
-            DocumentRetrievalService.retrieve_document(session, "user-alpha", "document-alpha")
-            DocumentRetrievalService.retrieve_document(session, "user-alpha", "document-beta-private")
+            seed_ready_chunks(session)
+            hits = AuthorizedRetrievalService(session).retrieve("user-alpha", [0.1] * 1024)
+            self.assertEqual([hit.document_id for hit in hits], ["document-alpha"])
+            session.delete(session.get(Membership, "membership-alpha"))
             session.commit()
+            self.assertEqual(AuthorizedRetrievalService(session).retrieve("user-alpha", [0.1] * 1024), [])
+            events = list(session.scalars(select(AuditEvent)))
+        self.assertEqual(sorted(event.outcome for event in events), ["allow", "deny"])
+        self.assertEqual(next(event.resource_id for event in events if event.outcome == "allow"),
+                         "document-alpha")
+        denied = next(event for event in events if event.outcome == "deny")
+        self.assertIsNone(denied.project_id)
+        self.assertNotIn(denied.resource_id, {"document-alpha", "document-beta-private"})
 
-            events = list(session.scalars(select(AuditEvent).order_by(AuditEvent.resource_id)))
-
-        self.assertEqual(
-            [(event.resource_id, event.outcome) for event in events],
-            [("document-alpha", "allow"), ("document-beta-private", "deny")],
-        )
 
 
 if __name__ == "__main__":
