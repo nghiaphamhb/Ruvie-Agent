@@ -32,7 +32,9 @@ Paths are under `backend/ruvie/`.
 | Module | Responsibility |
 | --- | --- |
 | `main.py`, `dependencies.py` | Resource lifecycle, router registration, trusted identity |
-| `api/`, `contracts/` | Request validation, Origin/CSRF checks, service calls, response contracts, HTTP/SSE |
+| `api/`, `contracts/` | Request validation, Origin/CSRF checks, service calls, response contracts, HTTP/SSE; one module per URL resource |
+| `api/admin/` | Administrator routes: `/admin/users`, `/admin/projects`, `/admin/documents/company`, `/admin/llm/connection`, `/admin/embedding/connection` |
+| `api/errors.py`, `api/security.py` | `SafeRoute`, the shared error boundary; Origin and CSRF checks, write-access dependencies |
 | `services/auth.py`, `services/accounts.py` | Sessions, passwords, bootstrap; admin account management |
 | `services/projects.py` | Project reads for users (list, overview, members); admin project and member management, archive/restore, purge |
 | `services/documents/access.py` | The document read and chat SQL rules; the readable-project predicate |
@@ -51,6 +53,13 @@ Paths are under `backend/ruvie/`.
 Chat gets document context only through `AuthorizedRetrievalService`. `ChatService`
 returns `ChatStreamEvent` values; `api/chat.py` encodes SSE. Do not add layers or
 move modules for convention alone.
+
+Every router uses a route class derived from `SafeRoute` (`api/errors.py`). A route
+class only declares its Origin code, an ordered table of exception → status and code,
+and its answer to an unexpected failure. `SafeRoute` checks Origin before the body is
+read, answers `{"detail": {"code": …}}` without exception text or request input, and
+adds `Cache-Control: no-store` unless the handler set its own policy. Do not write a
+separate try/except boundary in a router.
 
 ### Data model
 
@@ -178,10 +187,6 @@ predicate in any job state, reads the blob, and audits `document.view` or
 unreadable documents give the same 404. Headers: server `mime_type` (TXT as UTF-8),
 `Content-Disposition` with `filename*=UTF-8''…`, `private, no-store`, `nosniff` and
 `Content-Security-Policy: sandbox`; no blob URI or signed URL is returned.
-
-**Passage search.** `POST /documents/retrieve` takes `query` and `limit` only. The
-query is embedded; `AuthorizedRetrievalService` filters readable documents with a `ready` job in
-SQL before cosine ranking, builds citations and audits the access.
 
 **Chat.**
 1. `POST /chat` takes the question, request UUID, optional conversation UUID and an

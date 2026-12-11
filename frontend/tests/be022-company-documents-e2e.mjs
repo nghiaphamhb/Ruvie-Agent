@@ -82,10 +82,7 @@ try {
     page.on('response', async (response) => {
       const url = new URL(response.url());
       // The list is GET /documents?library=… (FE024-001); status and upload stay under /documents/.
-      if (
-        /^\/(admin\/)?documents(\/|$)/.test(url.pathname) &&
-        url.pathname !== '/documents/retrieve'
-      ) {
+      if (/^\/(admin\/)?documents(\/|$)/.test(url.pathname)) {
         try {
           libraryBodies.push({ path: url.pathname, body: await response.text() });
         } catch {

@@ -1,7 +1,7 @@
 /**
  * BE024-012 / FE024-009: project chat wave (b) through the real UI and API.
  *
- * Launched by tests/test_be024_012_wave_b_e2e.py with a disposable backend and database.
+ * Launched by backend/tests/test_be024_012_wave_b_e2e.py with a disposable backend and database.
  * Member "beta" chats in a general chat and in project-beta, checks History (label, filter)
  * and the project's "My conversations" tab. Admin "alpha" chats in project-beta, then
  * archives and purges it through the API; both see the read-only state, and beta loses

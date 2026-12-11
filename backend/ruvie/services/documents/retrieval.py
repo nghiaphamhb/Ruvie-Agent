@@ -1,8 +1,6 @@
 from dataclasses import dataclass
 from uuid import uuid4
 
-import httpx
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -10,7 +8,6 @@ from ruvie.models import Document, DocumentChunk, IngestionJob, IngestionJobStat
 from ruvie.services.documents.citation import Citation, CitationBuilder
 from ruvie.services.documents.access import DocumentAccessService
 from ruvie.services.audit import DocumentRetrievalAuditWriter
-from ruvie.services.ai.embedding import EmbeddingUnavailableError
 
 
 @dataclass(frozen=True)
@@ -138,17 +135,3 @@ class AuthorizedRetrievalService:
         DocumentRetrievalAuditWriter.append(
             self.session, user_id, str(uuid4()), "deny", "no authorized results"
         )
-
-
-class DocumentQueryService:
-    """Return only readable hits; the API owns response serialization."""
-    def __init__(self, session, embedder):
-        self.session, self.embedder = session, embedder
-
-    def retrieve(self, user_id, query, limit):
-        """Embed one query using the operation snapshot and enforce document ACLs in SQL."""
-        try:
-            vector = self.embedder.embed_query(query)
-        except (httpx.HTTPError, ValueError):
-            raise EmbeddingUnavailableError('embedding_provider_unavailable') from None
-        return AuthorizedRetrievalService(self.session).retrieve(user_id, vector, limit=limit)

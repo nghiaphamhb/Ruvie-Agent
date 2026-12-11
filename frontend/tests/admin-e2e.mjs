@@ -234,11 +234,6 @@ try {
     const isolation = await page.evaluate(async () => {
       const identity = await (await fetch('/auth/session')).json();
       const projects = await (await fetch('/projects')).json();
-      const retrieval = await fetch('/documents/retrieve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': identity.csrf_token },
-        body: JSON.stringify({ query: 'F012_PRIVATE_GUIDE' }),
-      });
       const answer = await fetch('/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': identity.csrf_token },
@@ -247,7 +242,6 @@ try {
       const lookup = await fetch('/admin/users?email=alpha%40example.test');
       return {
         projects,
-        retrieved: await retrieval.text(),
         answer: await answer.text(),
         lookup: lookup.status,
       };
@@ -258,7 +252,6 @@ try {
       role === 'admin' ? ['alpha', 'beta'] : [],
     );
     assert.equal(isolation.lookup, role === 'user' ? 403 : 200);
-    assert.equal(isolation.retrieved.includes('F012_PRIVATE_GUIDE'), role === 'admin');
     // BE024-010: a general conversation uses the company library only, so even an
     // administrator's general chat does not cite the project document. The admin's
     // project-conversation chat is checked by test_f012_005 over HTTP.
