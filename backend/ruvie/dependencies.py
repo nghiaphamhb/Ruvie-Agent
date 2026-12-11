@@ -3,7 +3,6 @@ from collections.abc import Iterator
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from ruvie.adapters.embedding import QueryEmbedder
 from ruvie.config import Settings
 from ruvie.adapters.blob_storage import BlobStore
 
@@ -57,18 +56,3 @@ def get_admin_user_id(request: Request, db: Session = Depends(get_session)) -> s
 def get_blob_store(request: Request) -> BlobStore:
     """Provide private storage to authorized services, not a public download URL."""
     return request.app.state.blob_store
-
-
-def get_query_embedder(request: Request) -> QueryEmbedder:
-    """Resolve a fresh database snapshot; trusted dependency overrides remain injectable."""
-    from ruvie.services.ai.embedding import EmbeddingConnectionService, EmbeddingUnavailableError
-    from ruvie.services.ai.secrets import LlmSecretError
-    from ruvie.adapters.network import (NetworkConfigurationPendingError, ProxyUnavailableError,
-                                        InvalidNetworkConfiguration)
-    from sqlalchemy.exc import SQLAlchemyError
-    try:
-        with request.app.state.session_factory() as session:
-            return EmbeddingConnectionService(session, request.app.state.settings).resolve_embedder()
-    except (EmbeddingUnavailableError, LlmSecretError, SQLAlchemyError,
-            NetworkConfigurationPendingError, ProxyUnavailableError, InvalidNetworkConfiguration):
-        raise HTTPException(503, detail={'code':'embedding_unavailable'}) from None

@@ -1,0 +1,82 @@
+"""Company document upload HTTP boundary: POST /admin/documents/company.
+
+Upload rules live in the service; errors use the library route class in ``ruvie.api.documents``.
+"""
+from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.orm import Session
+from starlette.datastructures import UploadFile
+
+from ruvie.adapters.blob_storage import BlobStore
+from ruvie.api.documents import CompanyDocumentsRoute, to_company_document
+from ruvie.api.security import verify_csrf
+from ruvie.config import Settings
+from ruvie.contracts.documents import CompanyDocumentUploadReceipt
+from ruvie.dependencies import get_authenticated_user_id, get_blob_store, get_session, get_settings
+from ruvie.services.accounts import AdminAccountService
+from ruvie.services.documents.upload import (
+    MAX_DOCUMENT_BYTES,
+    DocumentUploadError,
+    DocumentUploadRequest,
+    DocumentUploadService,
+    UploadTarget,
+)
+
+# Room for the multipart boundary and the small text fields around the file.
+_MULTIPART_OVERHEAD_BYTES = 64 * 1024
+
+
+router = APIRouter(tags=["company-documents"], route_class=CompanyDocumentsRoute)
+
+
+async def _read_form(request: Request) -> tuple[str | None, str | None, str | None, bytes | None]:
+    """Read ``request_id``, ``title`` and at most one ``file`` without trusting its type.
+
+    Raises:
+        DocumentUploadError: ``file_too_large`` when the request or file is over the
+            limit, ``validation_error`` when the body is not usable multipart data.
+    """
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_DOCUMENT_BYTES + _MULTIPART_OVERHEAD_BYTES:
+        raise DocumentUploadError("file_too_large")
+    try:
+        form = await request.form(max_files=1, max_fields=8)
+    except Exception:
+        raise DocumentUploadError("validation_error") from None
+    try:
+        request_id, title, file = form.get("request_id"), form.get("title"), form.get("file")
+        if (request_id is not None and not isinstance(request_id, str)) or (
+            title is not None and not isinstance(title, str)
+        ):
+            raise DocumentUploadError("validation_error")
+        if not isinstance(file, UploadFile):
+            return request_id, title, None, None
+        # One extra byte shows an oversized file without reading all of it.
+        content = await file.read(MAX_DOCUMENT_BYTES + 1)
+        return request_id, title, file.filename, content
+    finally:
+        await form.close()
+
+
+@router.post("/admin/documents/company", status_code=202, response_model=CompanyDocumentUploadReceipt)
+async def upload_company_document(
+    request: Request,
+    user_id: str = Depends(get_authenticated_user_id),
+    session: Session = Depends(get_session),
+    blob_store: BlobStore = Depends(get_blob_store),
+    settings: Settings = Depends(get_settings),
+) -> CompanyDocumentUploadReceipt:
+    """POST multipart ``file``, ``title``, ``request_id`` -> 202 receipt for the company library.
+
+    Origin, session, CSRF and the current admin role are checked before the body is read.
+    """
+    verify_csrf(request, user_id, session)
+    AdminAccountService(session).require_admin(user_id)
+    session.rollback()  # End the read transaction before the potentially slow body read.
+    request_id, title, filename, content = await _read_form(request)
+    service = DocumentUploadService(session, blob_store, settings.embedding_profile)
+    view = await run_in_threadpool(
+        service.upload,
+        DocumentUploadRequest(user_id, UploadTarget.company(), request_id, title, filename, content),
+    )
+    return CompanyDocumentUploadReceipt(request_id=request_id or "", document=to_company_document(view))

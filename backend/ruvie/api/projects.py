@@ -2,12 +2,13 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
+from ruvie.api.errors import SafeRoute
 from ruvie.contracts.projects import ProjectListItem, ProjectMembersResponse, ProjectOverview, ProjectsResponse
 from ruvie.dependencies import get_authenticated_user_id, get_session
 from ruvie.services.projects import ProjectListingService
 
 
-router = APIRouter(prefix="/projects", tags=["projects"])
+router = APIRouter(prefix="/projects", tags=["projects"], route_class=SafeRoute)
 
 
 def _not_found() -> HTTPException:

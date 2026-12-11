@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 50
     env:
       PYTHONDONTWRITEBYTECODE: '1'
-      PYTHONPATH: backend:tests
+      PYTHONPATH: backend:backend/tests
       RUVIE_PLAYWRIGHT_PATH: ${{ github.workspace }}/frontend/node_modules/playwright
     steps:
       - name: Check out repository
@@ -75,4 +75,4 @@ jobs:
         run: docker info --format '{{.ServerVersion}}'
 
       - name: Run full backend test suite
-        run: python -B -m unittest discover -s tests -p 'test_*.py'
+        run: python -B -m unittest discover -s backend/tests -p 'test_*.py'

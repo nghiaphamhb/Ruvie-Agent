@@ -1,7 +1,7 @@
 /**
  * BE024-008 / FE024-006: project workspace wave (a) through the real UI and API.
  *
- * Launched by tests/test_be024_008_wave_a_e2e.py with a disposable backend and database.
+ * Launched by backend/tests/test_be024_008_wave_a_e2e.py with a disposable backend and database.
  * Admin "alpha" creates a project, adds member "beta", archives it and purges it; "beta"
  * checks the document library tree, the project page and losing access after archive.
  */

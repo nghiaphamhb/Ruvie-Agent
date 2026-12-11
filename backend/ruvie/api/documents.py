@@ -1,3 +1,8 @@
+"""Document HTTP boundary: library list, processing status and file content.
+
+Two routers, two error tables: ``router`` (content) uses the default ``SafeRoute``;
+``library_router`` (list, status) uses ``CompanyDocumentsRoute``, shared with the company upload.
+"""
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -5,15 +10,50 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from ruvie.adapters.blob_storage import BlobStore
-from ruvie.adapters.embedding import QueryEmbedder
-from ruvie.contracts.documents import RetrievalBody
-from ruvie.dependencies import get_authenticated_user_id, get_blob_store, get_query_embedder, get_session
+from ruvie.api.errors import SafeRoute
+from ruvie.contracts.documents import (
+    CompanyDocument,
+    CompanyDocumentProcessingStatus,
+    CompanyDocumentUploader,
+    LibraryDocument,
+    LibraryDocumentsPage,
+    LibraryProject,
+    LibraryRef,
+)
+from ruvie.dependencies import get_authenticated_user_id, get_blob_store, get_session
+from ruvie.services.accounts import AdminRequired, AuthenticationRequired
 from ruvie.services.documents.content import DocumentContentService, DocumentContentUnavailable
-from ruvie.services.documents.retrieval import DocumentQueryService
-from ruvie.services.ai.embedding import EmbeddingUnavailableError
+from ruvie.services.documents.library import (
+    MAX_PAGE_SIZE,
+    CompanyDocumentListService,
+    CompanyLibraryRequestError,
+    LibraryDocumentListService,
+    LibraryProjectNotFound,
+)
+from ruvie.services.documents.library_view import CompanyDocumentView, LibraryDocumentView
+from ruvie.services.documents.upload import DocumentUploadError
 
 
-router = APIRouter(prefix="/documents", tags=["documents"])
+class CompanyDocumentsRoute(SafeRoute):
+    """Library list, status and company upload: safe ``{detail: {code}}`` bodies, no caching."""
+
+    origin_code = "origin_not_allowed"
+    errors = (
+        (AuthenticationRequired, 401, "authentication_required"),
+        (AdminRequired, 403, "admin_required"),
+        ((DocumentUploadError, CompanyLibraryRequestError), 422, lambda error, request: error.code),
+        # Missing, purged and not-open projects look the same.
+        (LibraryProjectNotFound, 404, "project_not_found"),
+    )
+
+    def fallback(self, request):
+        # No SQL, path or provider text may leave this boundary.
+        return (503, "service_unavailable") if request.method == "GET" else (500, "upload_failed")
+
+
+# Content: validation and unexpected failures answer with a code only.
+router = APIRouter(prefix="/documents", tags=["documents"], route_class=SafeRoute)
+library_router = APIRouter(tags=["company-documents"], route_class=CompanyDocumentsRoute)
 
 # Sent on every content response, success or error.
 _CONTENT_HEADERS = {
@@ -21,27 +61,6 @@ _CONTENT_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "sandbox",
 }
-
-
-@router.post("/retrieve")
-def retrieve_chunks(
-    body: RetrievalBody,
-    user_id: str = Depends(get_authenticated_user_id),
-    session: Session = Depends(get_session),
-    embedder: QueryEmbedder = Depends(get_query_embedder),
-) -> list[dict[str, object]]:
-    """POST /documents/retrieve: {query, limit?} -> readable chunks with citations."""
-    if not body.query.strip():
-        raise HTTPException(status_code=422, detail="query is required")
-    try:
-        hits = DocumentQueryService(session, embedder).retrieve(user_id, body.query, body.limit)
-    except EmbeddingUnavailableError:
-        raise HTTPException(503, detail={'code':'embedding_unavailable'}) from None
-    return [
-        {"chunk_id": hit.chunk_id, "document_id": hit.document_id, "text": hit.text,
-         "citation": hit.citation.to_dict()}
-        for hit in hits
-    ]
 
 
 @router.get("/{document_id}/content")
@@ -69,3 +88,73 @@ def get_document_content(
     headers = {**_CONTENT_HEADERS,
                "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(content.filename, safe='')}"}
     return Response(content=content.content, media_type=media_type, headers=headers)
+
+
+def to_company_document(view: CompanyDocumentView) -> CompanyDocument:
+    """Serialize the service view to the public contract."""
+    uploader = None
+    if view.uploader_id is not None:
+        uploader = CompanyDocumentUploader(id=view.uploader_id, display_name=view.uploader_display_name or "")
+    return CompanyDocument(
+        document_id=view.document_id,
+        title=view.title,
+        original_filename=view.original_filename,
+        mime_type=view.mime_type,
+        size_bytes=view.size_bytes,
+        status=view.status,
+        uploaded_at=view.uploaded_at,
+        uploader=uploader,
+        error_code=view.error_code,
+    )
+
+
+def to_library_document(view: LibraryDocumentView) -> LibraryDocument:
+    """Serialize a library view to the public contract."""
+    project = None
+    if view.project is not None:
+        project = LibraryProject(id=view.project.id, code=view.project.code,
+                                 name=view.project.name, archived=view.project.archived)
+    return LibraryDocument(
+        **to_company_document(view.document).model_dump(),
+        library=LibraryRef(type=view.library_type, project=project),
+    )
+
+
+@library_router.get("/documents", response_model=LibraryDocumentsPage)
+def list_library_documents(
+    library: str = Query("all"),
+    project_id: str | None = Query(None),
+    query: str | None = Query(None),
+    status: str | None = Query(None),
+    cursor: str | None = Query(None),
+    limit: int = Query(MAX_PAGE_SIZE),
+    user_id: str = Depends(get_authenticated_user_id),
+    session: Session = Depends(get_session),
+) -> LibraryDocumentsPage:
+    """GET /documents?library=all|company|project&project_id=&query=&status=&cursor=&limit=.
+
+    Returns readable documents newest first, each with its library. ``library=project``
+    needs ``project_id``; a project the user may not open gives 404 ``project_not_found``.
+    """
+    page = LibraryDocumentListService(session).list(
+        user_id, library=library, project_id=project_id, query=query, status=status,
+        cursor=cursor, limit=limit,
+    )
+    return LibraryDocumentsPage(
+        items=[to_library_document(view) for view in page.items], next_cursor=page.next_cursor
+    )
+
+
+@library_router.get("/documents/{document_id}/status", response_model=CompanyDocumentProcessingStatus)
+def get_company_document_status(
+    document_id: str,
+    user_id: str = Depends(get_authenticated_user_id),
+    session: Session = Depends(get_session),
+) -> CompanyDocumentProcessingStatus:
+    """GET one company document's state; 404 when it is missing or not readable."""
+    view = CompanyDocumentListService(session).get(user_id, document_id)
+    if view is None:
+        raise HTTPException(status_code=404, detail={"code": "document_not_found"})
+    return CompanyDocumentProcessingStatus(
+        document_id=view.document_id, status=view.status, error_code=view.error_code
+    )

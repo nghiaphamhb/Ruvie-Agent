@@ -1,10 +1,12 @@
-from fastapi import HTTPException, Request
+"""Origin and CSRF checks for state-changing requests, plus account validation details."""
+from fastapi import Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 
 from ruvie.config import Settings
+from ruvie.dependencies import get_admin_user_id, get_authenticated_user_id, get_session
 from ruvie.services.auth import AuthService
 
 
@@ -88,3 +90,31 @@ def verify_csrf(request: Request, user_id: str, session: Session) -> None:
         raise HTTPException(status_code=401, detail={"code": "authentication_required"})
     if not AuthService.verify_csrf(resolved.csrf_token, request.headers.get("x-csrf-token")):
         raise HTTPException(status_code=403, detail={"code": "csrf_invalid"})
+
+
+def require_write_access(
+    request: Request,
+    user_id: str = Depends(get_authenticated_user_id),
+    db: Session = Depends(get_session),
+) -> str:
+    """Return the signed-in user after checking the CSRF token for this cookie identity.
+
+    The route class checks Origin before the body is parsed.
+    """
+    verify_csrf(request, user_id, db)
+    return user_id
+
+
+def require_admin_write_access(
+    request: Request,
+    actor_user_id: str = Depends(get_admin_user_id),
+    db: Session = Depends(get_session),
+) -> str:
+    """Return the current administrator after checking the CSRF token for this cookie identity.
+
+    Raises:
+        AdminRequired: The signed-in user is not an active administrator.
+        HTTPException: 401 ``authentication_required`` or 403 ``csrf_invalid``.
+    """
+    verify_csrf(request, actor_user_id, db)
+    return actor_user_id

@@ -89,8 +89,7 @@ const server = createServer(async (req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const origin = 'http://127.0.0.1:' + server.address().port;
 let browser,
-  checks = 0,
-  searches = 0;
+  checks = 0;
 const errors = [],
   outside = [];
 try {
@@ -143,13 +142,6 @@ try {
         has_api_key: true,
         selected_model_id: 'one',
       });
-    if (pathname === '/documents/retrieve') {
-      searches++;
-      assert.deepEqual(JSON.parse(route.request().postData()), { query: 'install', limit: 10 });
-      return json([
-        { chunk_id: 'ch', document_id: 'd', text: 'Readable <script>excerpt</script>', citation },
-      ]);
-    }
     return route.continue();
   });
   await page.goto(origin);
@@ -336,7 +328,6 @@ try {
   }
   await showWorkspaceView(page, 'Chat');
   assert.equal(await page.locator('#question').inputValue(), 'Retained draft');
-  assert.equal(searches, 0);
   checks += 4;
   await mkdir(fileURLToPath(new URL('../../logs/f011/', import.meta.url)), { recursive: true });
   await page.screenshot({

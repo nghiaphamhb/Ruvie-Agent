@@ -1,11 +1,9 @@
 """Thin HTTP boundaries for owned conversation history and generation control."""
 from uuid import UUID
-from fastapi import APIRouter, Depends, Request, Response, Query, HTTPException
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
+from fastapi import APIRouter, Depends, Request, Response, Query
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from ruvie.api.errors import SafeRoute
 from ruvie.api.security import check_origin, verify_csrf
 from ruvie.dependencies import get_authenticated_user_id, get_session
 from ruvie.contracts.conversations import RenameConversation, RetryTurn, StopTurn
@@ -13,30 +11,28 @@ from ruvie.services.chat.conversations import ConversationService, ConversationE
 from ruvie.services.chat.service import ChatService, ProviderUnavailableError
 
 
-class HistoryRoute(APIRoute):
-    """Sanitize failures and forbid caching on successes and errors alike."""
-    def get_route_handler(self):
-        handler = super().get_route_handler()
-        async def safe(request: Request):
-            try:
-                response = await handler(request)
-                response.headers['Cache-Control'] = 'no-store'
-                return response
-            except ConversationError as error:
-                status, detail = error.status, {'code': error.code, **error.resources}
-            except RequestValidationError:
-                status, detail = 422, {'code': 'invalid_chat_request'}
-            except ProviderUnavailableError:
-                status, detail = 503, {'code': 'provider_unavailable'}
-            except SQLAlchemyError:
-                status, detail = 503, {'code': 'history_unavailable'}
-            except ValueError:
-                status, detail = 422, {'code': 'model_unavailable'}
-            except HTTPException as error:
-                status = error.status_code
-                detail = {'code': 'authentication_required' if status == 401 else 'csrf_or_origin_invalid'}
-            return JSONResponse(status_code=status, content={'detail': detail}, headers={'Cache-Control': 'no-store'})
-        return safe
+class HistoryRoute(SafeRoute):
+    """Sanitize failures and forbid caching on successes and errors alike.
+
+    Endpoints check Origin and CSRF themselves. Unexpected failures propagate (no fallback).
+    """
+
+    errors = (
+        (ConversationError, lambda error: error.status,
+         lambda error, request: {'code': error.code, **error.resources}),
+        (ProviderUnavailableError, 503, 'provider_unavailable'),
+        (SQLAlchemyError, 503, 'history_unavailable'),
+        (ValueError, 422, 'model_unavailable'),
+    )
+
+    def validation_detail(self, error, request):
+        return 'invalid_chat_request'
+
+    def http_detail(self, error, request):
+        return {'code': 'authentication_required' if error.status_code == 401 else 'csrf_or_origin_invalid'}
+
+    def fallback(self, request):
+        return None
 
 
 router = APIRouter(prefix='/conversations', tags=['conversations'], route_class=HistoryRoute)
