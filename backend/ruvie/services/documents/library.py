@@ -1,7 +1,8 @@
 """Document library reads: the paged list of any library and one company document's status.
 
 ``LibraryDocumentListService`` serves ``GET /documents?library=…``;
-``CompanyDocumentListService.get`` serves ``GET /documents/{id}/status``. The old
+``CompanyDocumentListService.get`` serves ``GET /documents/{id}/status`` for documents of
+any library (company or project) since F025. The old
 ``GET /documents/company`` list was removed in FE024-001.
 (Before BE024 this module was ``company_library.py``.)
 """
@@ -19,7 +20,7 @@ from ruvie.services.documents.access import DocumentAccessService, ProjectReadAc
 from ruvie.services.documents.library_view import (
     CompanyDocumentView,
     LibraryDocumentView,
-    company_document_rows,
+    document_rows,
     company_document_status_sql,
     company_document_view,
     library_document_rows,
@@ -164,16 +165,28 @@ class LibraryDocumentListService:
 
 
 class CompanyDocumentListService:
-    """Read one company document's status through the database-backed readable predicate."""
+    """Read one document's status through the database-backed readable predicate.
+
+    The name predates project libraries; documents of any scope are served.
+    """
 
     def __init__(self, session: Session) -> None:
         self.session = session
 
     def get(self, user_id: str, document_id: str) -> CompanyDocumentView | None:
-        """Return one company document this user may read, or ``None``.
+        """Return one document of any library that this user may read, or ``None``.
 
-        A missing document, a project document and an unreadable document all give
-        ``None``, so callers cannot tell them apart.
+        Readability comes only from the readable-document predicate: company documents
+        for any active user, project documents for active members of an open project, and
+        any document for an active administrator. A missing document, an unreadable one
+        and a malformed ID all give ``None``, so callers cannot tell them apart.
+
+        Args:
+            user_id: Trusted session identity.
+            document_id: Client-supplied ID; it selects a document, it never grants access.
+
+        Returns:
+            The document's public view with its processing status, or ``None``.
         """
         if not 0 < len(document_id) <= 36:
             return None
@@ -181,6 +194,6 @@ class CompanyDocumentListService:
             self.session, user_id
         ).with_only_columns(Document.id)
         row = self.session.execute(
-            company_document_rows().where(Document.id == document_id, Document.id.in_(readable))
+            document_rows().where(Document.id == document_id, Document.id.in_(readable))
         ).first()
         return company_document_view(row) if row is not None else None

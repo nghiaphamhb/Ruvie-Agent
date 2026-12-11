@@ -1,14 +1,34 @@
 <script lang="ts">
   import { i18n, formatFileSize } from '../../i18n/index.ts';
   import Icon from '../../shared/Icon.svelte';
+  import type { LibraryRef } from './documents-api.ts';
   import type { createDocumentsState } from './documents-state.svelte.ts';
 
   // The Documents owner keeps the draft, so closing the dialog does not lose it.
-  let { documents }: { documents: ReturnType<typeof createDocumentsState> } = $props();
+  // `targets` are the libraries offered in the target picker (no archived project).
+  let {
+    documents,
+    targets,
+  }: { documents: ReturnType<typeof createDocumentsState>; targets: LibraryRef[] } = $props();
   let fileInput: HTMLInputElement;
   let dragging = $state(false);
   // While the request runs, every control that could change or close the draft is locked.
   const sending = $derived(documents.uploadPhase === 'sending');
+  // Ask for the library when every library is listed, or after the target was rejected.
+  const chooseTarget = $derived(documents.library.type === 'all' || documents.draftTarget === null);
+  const targetValue = $derived(targetKey(documents.draftTarget));
+
+  /** Encode a library as one select value: "company" or "project:<id>"; "" for none. */
+  function targetKey(target: LibraryRef | null): string {
+    if (target === null) return '';
+    return target.type === 'company' ? 'company' : `project:${target.project.id}`;
+  }
+
+  /** Pass the chosen library to the owner; the empty option clears the target. */
+  function chooseTargetValue(event: Event) {
+    const value = (event.currentTarget as HTMLSelectElement).value;
+    documents.setUploadTarget(targets.find((target) => targetKey(target) === value) ?? null);
+  }
 
   /** Pass the picker's files to the owner, then clear the input. */
   function chooseFile(event: Event) {
@@ -46,14 +66,33 @@
 
 <form novalidate aria-busy={sending} onsubmit={submit}>
   <fieldset class="body" disabled={sending}>
-    <p class="scope">
-      <Icon name="building" size={18} />
-      <span
-        ><span class="sr-only">{$i18n.t('documents.upload.scopeLabel')}: </span>{$i18n.t(
-          'documents.upload.scope',
-        )}</span
-      >
-    </p>
+    {#if chooseTarget}
+      <div class="field">
+        <label class="label" for="upload-target">{$i18n.t('documents.upload.target')}</label>
+        <select id="upload-target" value={targetValue} onchange={chooseTargetValue}>
+          <option value="">{$i18n.t('documents.upload.targetPlaceholder')}</option>
+          {#each targets as target (targetKey(target))}
+            <option value={targetKey(target)}>
+              {target.type === 'company'
+                ? $i18n.t('documents.libraries.company')
+                : target.project.name}
+            </option>
+          {/each}
+        </select>
+      </div>
+    {:else if documents.draftTarget}
+      <p class="scope">
+        <Icon name={documents.draftTarget.type === 'company' ? 'building' : 'projects'} size={18} />
+        <span
+          ><span class="sr-only">{$i18n.t('documents.upload.scopeLabel')}: </span>{documents
+            .draftTarget.type === 'company'
+            ? $i18n.t('documents.upload.scope')
+            : $i18n.t('documents.upload.scopeProject', {
+                name: documents.draftTarget.project.name,
+              })}</span
+        >
+      </p>
+    {/if}
 
     <div class="field">
       <!-- The whole drop area is one button: a large target that also opens the picker. -->
@@ -147,7 +186,7 @@
     >
       {$i18n.t('documents.upload.cancel')}
     </button>
-    <button class="primary" type="submit" disabled={sending}>
+    <button class="primary" type="submit" disabled={sending || documents.draftTarget === null}>
       <Icon name="upload" size={18} />
       {$i18n.t(sending ? 'documents.upload.sending' : 'documents.upload.submit')}
     </button>
@@ -252,21 +291,39 @@
     box-sizing: border-box;
     padding: 0 0.75rem;
     border: 1px solid var(--border);
-    border-radius: 6px;
     background: var(--surface);
     color: var(--ink);
     font: inherit;
     font-size: 14px;
   }
+  /* Corner radius rule: inputs 4px, buttons 8px. */
   input[type='text'] {
     width: 100%;
+    border-radius: 4px;
     background: var(--paper);
+  }
+  select {
+    width: 100%;
+    min-height: 44px;
+    box-sizing: border-box;
+    padding: 0 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+  }
+  select:focus-visible {
+    outline: 2px solid var(--focus-color);
+    outline-offset: 2px;
   }
   input[aria-invalid='true'] {
     border-color: var(--error);
   }
   button {
     display: inline-flex;
+    border-radius: 8px;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;

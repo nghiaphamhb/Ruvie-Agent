@@ -45,6 +45,9 @@ export type LibraryDocument = CompanyDocument & { library: LibraryRef };
 export type LibrarySelection =
   { type: 'all' } | { type: 'company' } | { type: 'project'; projectId: string };
 
+/** Library an admin uploads into: one concrete library, never "all". */
+export type UploadTarget = Exclude<LibrarySelection, { type: 'all' }>;
+
 export type LibraryDocumentsQuery = {
   query?: string;
   status?: CompanyDocumentStatus;
@@ -58,18 +61,18 @@ export type LibraryDocumentsPage = {
   next_cursor: string | null;
 };
 
-export type UploadCompanyDocumentInput = {
+export type UploadDocumentInput = {
   file: File;
   title: string;
   request_id: string;
 };
 
-export type UploadCompanyDocumentReceipt = {
+export type UploadDocumentReceipt = {
   request_id: string;
   document: CompanyDocument;
 };
 
-export function buildCompanyDocumentFormData(input: UploadCompanyDocumentInput): FormData {
+export function buildDocumentFormData(input: UploadDocumentInput): FormData {
   const form = new FormData();
   form.append('file', input.file);
   form.append('title', input.title.trim());
@@ -110,8 +113,11 @@ const safeHttpErrorCodes = [
   'file_too_large',
   'file_type_unsupported',
   'validation_error',
-  // The project library is missing, purged, archived for a member or not the user's.
+  // The project library is missing, purged, archived for a member or not the user's;
+  // for an upload target: missing or purged.
   'project_not_found',
+  // Upload target project is archived.
+  'project_archived',
 ];
 
 async function readDocumentsHttpError(
@@ -208,22 +214,28 @@ export function isLibraryDocumentsPage(value: unknown): value is LibraryDocument
   );
 }
 
-export function isUploadCompanyDocumentReceipt(
-  value: unknown,
-): value is UploadCompanyDocumentReceipt {
+export function isUploadDocumentReceipt(value: unknown): value is UploadDocumentReceipt {
   return isRecord(value) && isNonEmptyString(value.request_id) && isCompanyDocument(value.document);
 }
 
-export async function uploadCompanyDocument(
-  input: UploadCompanyDocumentInput,
+function uploadUrl(target: UploadTarget): string {
+  return target.type === 'company'
+    ? '/admin/documents/company'
+    : `/admin/documents/projects/${encodeURIComponent(target.projectId)}`;
+}
+
+/** Upload one file into the company library or one project library (admins only). */
+export async function uploadDocument(
+  target: UploadTarget,
+  input: UploadDocumentInput,
   csrfToken: string,
   signal?: AbortSignal,
-): Promise<UploadCompanyDocumentReceipt> {
-  const body = buildCompanyDocumentFormData(input);
+): Promise<UploadDocumentReceipt> {
+  const body = buildDocumentFormData(input);
 
   let response: Response;
   try {
-    response = await fetch('/admin/documents/company', {
+    response = await fetch(uploadUrl(target), {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'X-CSRF-Token': csrfToken },
@@ -251,7 +263,7 @@ export async function uploadCompanyDocument(
     throw new DocumentsApiError('invalid_response');
   }
 
-  if (!isUploadCompanyDocumentReceipt(result) || result.request_id !== input.request_id) {
+  if (!isUploadDocumentReceipt(result) || result.request_id !== input.request_id) {
     throw new DocumentsApiError('invalid_response');
   }
 

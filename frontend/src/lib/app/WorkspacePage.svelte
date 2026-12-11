@@ -12,6 +12,7 @@
   import { createProjectsState } from '../features/projects/projects-state.svelte.ts';
   import DocumentsView from '../features/documents/DocumentsView.svelte';
   import { createDocumentsState } from '../features/documents/documents-state.svelte.ts';
+  import type { LibraryRef } from '../features/documents/documents-api.ts';
   import ProjectPage from '../features/projects/ProjectPage.svelte';
   import { createProjectPageState } from '../features/projects/project-page-state.svelte.ts';
   import { createProjectMembersAdminState } from '../features/projects/project-members-admin-state.svelte.ts';
@@ -178,7 +179,16 @@
     onadminrequired: () => {
       void verifyUploadAccess();
     },
+    // An upload target project was archived or purged: the library tree must catch up.
+    onprojectsstale: () => void projects.reload(),
+    ondocumentschanged: (library) => projectDocumentsChanged(library),
   });
+  /** Reload the open project's overview (counts, latest documents) when its documents change. */
+  function projectDocumentsChanged(library: LibraryRef) {
+    if (library.type === 'project' && library.project.id === projectPage?.projectId) {
+      void projectPage.reload();
+    }
+  }
   // The open project page owns two request owners; both are replaced when the project changes.
   let projectPage = $state<ReturnType<typeof createProjectPageState> | null>(null);
   let projectDocuments = $state<ReturnType<typeof createDocumentsState> | null>(null);
@@ -199,6 +209,16 @@
       csrfToken: sessionCsrf,
       onexpired: clearSession,
       library: { type: 'project', projectId },
+      onadminrequired: () => {
+        void verifyUploadAccess();
+      },
+      // The project was archived or purged during an upload: reload the overview (which
+      // hides upload, or reports the project unavailable) and the library tree.
+      onprojectsstale: () => {
+        void projects.reload();
+        void projectPage?.reload();
+      },
+      ondocumentschanged: (library) => projectDocumentsChanged(library),
     });
     projectConversations = createConversationListState({
       csrfToken: sessionCsrf,
@@ -238,7 +258,11 @@
   // A lost admin role drops the upload draft even while Documents is not the open view.
   // Only canAdmin is tracked; the owner's own state must not re-run this effect.
   $effect(() => {
-    if (!canAdmin) untrack(() => documents.discardUpload());
+    if (!canAdmin)
+      untrack(() => {
+        documents.discardUpload();
+        projectDocuments?.discardUpload();
+      });
   });
   /** Invalidate all request owners before App removes this account's workspace. */
   function dispose() {
@@ -475,6 +499,7 @@
     }
     if (session.user.system_role === 'admin') {
       documents.restoreUpload();
+      projectDocuments?.restoreUpload();
       return;
     }
     adminRevoked = true;

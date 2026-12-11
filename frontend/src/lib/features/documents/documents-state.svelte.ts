@@ -2,10 +2,11 @@ import {
   DocumentsApiError,
   getCompanyDocumentProcessingStatus,
   listLibraryDocuments,
-  uploadCompanyDocument,
+  uploadDocument,
   type CompanyDocument,
   type CompanyDocumentStatus,
   type LibraryDocument,
+  type LibraryRef,
   type LibrarySelection,
 } from './documents-api.ts';
 
@@ -27,10 +28,17 @@ const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 // 'unknown': the request ended without a valid answer, so the server may have stored the file.
 export type UploadPhase = 'idle' | 'sending' | 'unknown';
 // session_check: CSRF or Origin was rejected; the session must be verified, the role is unchanged.
+// target_unavailable / target_archived: the chosen project is gone or archived; choose another library.
 export type UploadFormError =
-  'validation_error' | 'upload_failed' | 'service_unavailable' | 'session_check';
+  | 'validation_error'
+  | 'upload_failed'
+  | 'service_unavailable'
+  | 'session_check'
+  | 'target_unavailable'
+  | 'target_archived';
 // Shown in the Documents view after a receipt; hiddenByFilter means the new row may be filtered out.
-export type UploadReceiptNotice = { title: string; hiddenByFilter: boolean };
+// library is where the document went, so the view can open that library to show it.
+export type UploadReceiptNotice = { title: string; hiddenByFilter: boolean; library: LibraryRef };
 // A followed document that reached a final status while the user was waiting.
 export type StatusAnnouncement = { title: string; status: 'ready' | 'failed' };
 
@@ -110,17 +118,27 @@ export function validateDocumentTitle(title: string): DocumentTitleError | null 
  *     Upload stays locked until the caller confirms the role and calls restoreUpload.
  *   library: First library to list; all readable documents by default. A view that locks
  *     one library (the project page) creates its own owner with that library.
+ *   onprojectsstale: Called when an upload target project answered 404 project_not_found
+ *     or 409 project_archived, so the Projects owner can reload its list.
+ *   ondocumentschanged: Called with the document's library when an upload is accepted and
+ *     when a followed document (a receipt, or a listed pending/running row) finishes as ready
+ *     or failed, so summaries such as the project overview can reload. Never called for rows
+ *     that are already final when a list page loads them.
  */
 export function createDocumentsState({
   csrfToken,
   onexpired,
   onadminrequired = () => {},
   library = { type: 'all' },
+  onprojectsstale = () => {},
+  ondocumentschanged = () => {},
 }: {
   csrfToken: string;
   onexpired: () => void;
   onadminrequired?: () => void;
   library?: LibrarySelection;
+  onprojectsstale?: () => void;
+  ondocumentschanged?: (library: LibraryRef) => void;
 }) {
   const state = $state({
     query: '',
@@ -137,6 +155,8 @@ export function createDocumentsState({
     // Upload draft lives only in memory; it is never written to storage or the URL.
     uploadOpen: false,
     draftFile: null as File | null,
+    // Library the draft goes to; null until chosen when the view lists every library.
+    draftTarget: null as LibraryRef | null,
     draftTitle: '',
     // True after the user types a title, so a new file does not overwrite their text.
     draftTitleEdited: false,
@@ -180,9 +200,12 @@ export function createDocumentsState({
     return state.query.trim() !== '' || state.status !== undefined;
   }
 
-  /** True when the listed library includes company documents, so an upload receipt belongs in it. */
-  function showsCompanyLibrary(): boolean {
-    return state.library.type === 'company' || state.library.type === 'all';
+  /** True when the listed library includes documents of `ref`, so a receipt for it belongs here. */
+  function listsLibrary(ref: LibraryRef): boolean {
+    const listed = state.library;
+    if (listed.type === 'all') return true;
+    if (ref.type === 'company') return listed.type === 'company';
+    return listed.type === 'project' && listed.projectId === ref.project.id;
   }
 
   /** Map a failed list request: 404 project_not_found means the project library is gone. */
@@ -214,11 +237,11 @@ export function createDocumentsState({
 
   /** Add receipts that an older unfiltered list response does not contain yet. */
   function withAcceptedDocuments(items: LibraryDocument[]): LibraryDocument[] {
-    if (isFiltered() || !showsCompanyLibrary()) return items;
+    if (isFiltered()) return items;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Temporary lookup, not reactive state.
     const present = new Set(items.map((document) => document.document_id));
     const missing = [...acceptedDocuments.values()].filter(
-      (document) => !present.has(document.document_id),
+      (document) => listsLibrary(document.library) && !present.has(document.document_id),
     );
     return [...missing, ...items];
   }
@@ -269,9 +292,10 @@ export function createDocumentsState({
     if (accepted) acceptedDocuments.set(id, { ...accepted, ...next });
     if (isTerminal(next.status)) {
       // Announce only a followed document that finishes now, not rows loaded already final.
-      const title = accepted?.title ?? state.items.find((item) => item.document_id === id)?.title;
-      if (tracked.has(id) && title !== undefined) {
-        state.statusAnnouncement = { title, status: next.status as 'ready' | 'failed' };
+      const row = accepted ?? state.items.find((item) => item.document_id === id);
+      if (tracked.has(id) && row !== undefined) {
+        state.statusAnnouncement = { title: row.title, status: next.status as 'ready' | 'failed' };
+        ondocumentschanged(row.library);
       }
       tracked.delete(id);
     }
@@ -454,10 +478,34 @@ export function createDocumentsState({
     }
   }
 
-  /** Open the upload dialog; an unsent draft from earlier in this workspace is kept. */
-  function openUpload() {
+  /**
+   * Open the upload dialog; an unsent draft from earlier in this workspace is kept.
+   *
+   * Args:
+   *   target: The library the view shows. A concrete library becomes the draft target;
+   *     null (every library is listed) keeps the target chosen earlier for this draft.
+   */
+  function openUpload(target: LibraryRef | null = null) {
     if (disposed || state.uploadLocked) return;
+    if (target !== null && !sameLibrary(state.draftTarget, target)) {
+      state.draftTarget = target;
+      draftChanged();
+    }
     state.uploadOpen = true;
+  }
+
+  /** Choose the draft target in the dialog; a new target is a new upload request. */
+  function setUploadTarget(target: LibraryRef | null) {
+    if (disposed || state.uploadPhase === 'sending') return;
+    if (sameLibrary(state.draftTarget, target)) return;
+    state.draftTarget = target;
+    draftChanged();
+  }
+
+  function sameLibrary(a: LibraryRef | null, b: LibraryRef | null): boolean {
+    if (a === null || b === null) return a === b;
+    if (a.type === 'company' || b.type === 'company') return a.type === b.type;
+    return a.project.id === b.project.id;
   }
 
   /**
@@ -559,6 +607,7 @@ export function createDocumentsState({
   function resetDraft() {
     state.uploadOpen = false;
     state.draftFile = null;
+    state.draftTarget = null;
     state.draftTitle = '';
     state.draftTitleEdited = false;
     state.fileError = null;
@@ -576,20 +625,24 @@ export function createDocumentsState({
     if (disposed || state.uploadLocked || state.uploadPhase === 'sending') return;
     state.formError = null;
     const file = state.draftFile;
-    if (!validateDraft() || file === null) return;
+    const target = state.draftTarget;
+    if (!validateDraft() || file === null || target === null) return;
     const requestId = (draftRequestId ??= crypto.randomUUID());
     const request = new AbortController();
     uploadController = request;
     const timer = setTimeout(() => request.abort(), UPLOAD_TIMEOUT_MS);
     state.uploadPhase = 'sending';
     try {
-      const receipt = await uploadCompanyDocument(
+      const receipt = await uploadDocument(
+        target.type === 'company'
+          ? { type: 'company' }
+          : { type: 'project', projectId: target.project.id },
         { file, title: state.draftTitle, request_id: requestId },
         csrfToken,
         request.signal,
       );
       if (disposed || uploadController !== request) return;
-      acceptReceipt(receipt.document);
+      acceptReceipt(receipt.document, target);
     } catch (error) {
       if (disposed || uploadController !== request) return;
       if (error instanceof DocumentsApiError && error.status === 401) {
@@ -619,7 +672,18 @@ export function createDocumentsState({
       onadminrequired();
       return;
     }
-    // 404/405/501: the company library API is missing; never fall back to the project API.
+    // The chosen project is gone or archived: keep file and title, ask for another library.
+    if (
+      (status === 404 && code === 'project_not_found') ||
+      (status === 409 && code === 'project_archived')
+    ) {
+      state.formError = status === 404 ? 'target_unavailable' : 'target_archived';
+      state.draftTarget = null;
+      draftRequestId = null;
+      onprojectsstale();
+      return;
+    }
+    // 404/405/501: the upload API is missing; never fall back to another route.
     if (status === 404 || status === 405 || status === 501) {
       state.formError = 'service_unavailable';
     } else if (status === undefined || status === 408 || status >= 500) {
@@ -645,13 +709,13 @@ export function createDocumentsState({
   /**
    * Show the accepted document, drop the draft and close the dialog.
    *
-   * The receipt comes from the company upload route, so the document is in the company
-   * library. It is added to the list only when the listed library includes it.
+   * The document is in `library`, the target the request was sent to. It is added to
+   * the list only when the listed library includes it.
    */
-  function acceptReceipt(receipt: CompanyDocument) {
-    const document: LibraryDocument = { ...receipt, library: { type: 'company', project: null } };
+  function acceptReceipt(receipt: CompanyDocument, library: LibraryRef) {
+    const document: LibraryDocument = { ...receipt, library };
     acceptedDocuments.set(document.document_id, document);
-    const hiddenByFilter = isFiltered() || !showsCompanyLibrary();
+    const hiddenByFilter = isFiltered() || !listsLibrary(library);
     if (!hiddenByFilter) {
       const index = state.items.findIndex((item) => item.document_id === document.document_id);
       state.items =
@@ -659,7 +723,7 @@ export function createDocumentsState({
           ? [document, ...state.items]
           : state.items.map((item, i) => (i === index ? document : item));
     }
-    state.receiptNotice = { title: document.title, hiddenByFilter };
+    state.receiptNotice = { title: document.title, hiddenByFilter, library };
     state.uploadPhase = 'idle';
     draftRequestId = null;
     applyStatus(document.document_id, {
@@ -668,6 +732,7 @@ export function createDocumentsState({
     });
     if (!isTerminal(document.status)) track(document.document_id);
     resetDraft();
+    ondocumentschanged(library);
   }
 
   function dispose() {
@@ -714,6 +779,7 @@ export function createDocumentsState({
     restoreUpload,
     selectFiles,
     setTitle,
+    setUploadTarget,
     removeFile,
     validateDraft,
     submitUpload,

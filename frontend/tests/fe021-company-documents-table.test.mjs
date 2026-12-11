@@ -79,6 +79,7 @@ test('documents table renders localized columns, metadata and list states', asyn
           query: 'VPN',
           status: 'ready',
           library: { type: 'company' },
+          draftTarget: null,
           nextCursor: 'next',
           reload() {
             assert.fail('SSR must not trigger a request');
@@ -254,7 +255,11 @@ test('documents table renders localized columns, metadata and list states', asyn
         await t.test('receipt and processing notices expose the appropriate actions', (t) => {
           const documents = createOwner(t, []);
           for (const hiddenByFilter of [false, true]) {
-            documents.receiptNotice = { title: 'Accepted guide', hiddenByFilter };
+            documents.receiptNotice = {
+              title: 'Accepted guide',
+              hiddenByFilter,
+              library: { type: 'company', project: null },
+            };
             const notice = render(View, { props: { documents } }).body;
             assert.ok(notice.includes('Accepted guide'));
             assert.ok(notice.includes(`aria-label="${current.t('notifications.close')}"`));
@@ -320,7 +325,7 @@ test('documents table renders localized columns, metadata and list states', asyn
           assert.match(addButtons(header)[0][1], /<svg\b[^>]*aria-hidden="true"/);
           assert.equal(addButtons(output).length, 1);
           assert.match(output, /<dialog\b/);
-          assert.match(output, /<dialog\b[^>]*class="[^"]*\bcompany-upload-dialog\b/);
+          assert.match(output, /<dialog\b[^>]*class="[^"]*\bdocument-upload-dialog\b/);
           assert.ok(!output.includes(current.t('documents.emptyAdminHint')));
         });
 

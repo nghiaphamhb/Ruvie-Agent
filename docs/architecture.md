@@ -6,7 +6,7 @@ Section 2 is a target proposal, not implemented functionality. Commands are in
 
 ## 1. Current architecture
 
-Updated 2026-12-11 (through BE024/FE024 wave (b): project management, lifecycle, document library and project conversations).
+Updated 2026-12-11 (through F025: project document upload, after BE024/FE024 project management, lifecycle, document library and project conversations).
 
 ### Runtime components
 
@@ -33,7 +33,7 @@ Paths are under `backend/ruvie/`.
 | --- | --- |
 | `main.py`, `dependencies.py` | Resource lifecycle, router registration, trusted identity |
 | `api/`, `contracts/` | Request validation, Origin/CSRF checks, service calls, response contracts, HTTP/SSE; one module per URL resource |
-| `api/admin/` | Administrator routes: `/admin/users`, `/admin/projects`, `/admin/documents/company`, `/admin/llm/connection`, `/admin/embedding/connection` |
+| `api/admin/` | Administrator routes: `/admin/users`, `/admin/projects`, `/admin/documents/company`, `/admin/documents/projects/{project_id}`, `/admin/llm/connection`, `/admin/embedding/connection` |
 | `api/errors.py`, `api/security.py` | `SafeRoute`, the shared error boundary; Origin and CSRF checks, write-access dependencies |
 | `services/auth.py`, `services/accounts.py` | Sessions, passwords, bootstrap; admin account management |
 | `services/projects.py` | Project reads for users (list, overview, members); admin project and member management, archive/restore, purge |
@@ -138,26 +138,29 @@ and citations never expose blob URIs.
 
 ### Main flows
 
-**Company library upload** (frontend Documents view):
-1. `POST /admin/documents/company` (multipart `file`, `title`, `request_id`): Origin
-   before reading the body, then session, CSRF, admin. Content is detected from bytes
-   (PDF or UTF-8 text, ≤ 25 MiB). Errors are one safe `{detail: {code}}`.
+**Document upload** (Documents view and the project page Documents tab):
+1. `POST /admin/documents/company` or `POST /admin/documents/projects/{project_id}`
+   (multipart `file`, `title`, `request_id`): Origin before reading the body, then
+   session, CSRF, admin. Content is detected from bytes (PDF or UTF-8 text, ≤ 25 MiB).
+   Errors are one safe `{detail: {code}}`. The dialog uploads into the library shown;
+   under "all" the admin chooses the company library or an open project.
 2. The service locks the admin, returns the earlier receipt for a repeated
-   `request_id`, otherwise writes the blob and creates document, job and
+   `request_id`, then for a project locks the project row: missing or purged gives
+   404 `project_not_found`, archived gives 409 `project_archived` (a concurrent archive
+   or purge waits). Otherwise it writes the blob and creates document, job and
    audit in one transaction; on failure the blob is removed. Returns 202.
 3. `GET /documents?library=all|company|project` (`project_id` only with `project`)
    lists readable documents newest first, with title search, status filter and
    opaque cursor. Each item carries `library: {type, project}`; `library` only narrows
    the readable set, and an unreadable project gives 404 `project_not_found`.
-   The Documents view sends `library=company` until the library tree arrives (FE024-002).
-   `GET /documents/{id}/status` returns one company document's state
+   `GET /documents/{id}/status` returns one readable document's state (company or project)
    or one 404 for missing/unreadable. All are `no-store`.
 4. Status is the job state (`pending`, `running`, `ready`, `failed`). The browser polls every 2 s for up to 5 min.
 
 **One upload service.** `DocumentUploadService` serves both libraries with an
-`UploadTarget` (company, or one existing project); only administrators upload. The
-project HTTP route (`POST /admin/documents/projects/{project_id}`) arrives with F025;
-the old `POST /documents/upload` and revision status routes are removed.
+`UploadTarget` (company, or one open project); only administrators upload. Both HTTP
+routes share one form reader and error table; the old `POST /documents/upload` and
+revision status routes are removed.
 
 **Project lifecycle.**
 1. Archive (`POST /admin/projects/{id}/archive`) sets `archived_at`; restore clears
@@ -240,7 +243,7 @@ pages; features and shared UI do not import app pages; shared UI does not import
 | `features/auth/` | Login/registration, session client, presence |
 | `features/accounts/` | Account administration |
 | `features/chat/`, `chat/rendering/` | Turns, streaming, history lists and project filter, Retry/Stop, citations; safe Markdown |
-| `features/documents/` | Company library list, upload dialog, status polling |
+| `features/documents/` | Library list, upload dialog with target library, status polling |
 | `features/documents/citations/` | Citation contract, validation, source details (chat and search) |
 | `features/projects/` | Project list and project page (Overview, Documents, My conversations, Members) |
 | `features/ai/models/`, `ai/connections/` | Model catalog/selection; organization connection forms |
@@ -269,8 +272,8 @@ pages; features and shared UI do not import app pages; shared UI does not import
 ### Gaps
 
 Notes, Workspace library tabs, folders and chat Controls are placeholders. The
-frontend has no document viewer yet (the content route exists). There is no project upload
-route (F025), general system settings,
+frontend has no document viewer yet (the content route exists). There are no general
+system settings,
 ticket integration, tool execution or role/software personalization.
 `references/` is read-only legacy source, never a runtime dependency.
 

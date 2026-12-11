@@ -236,6 +236,7 @@ function owner() {
     library: { type: 'project', projectId: 'p1' },
     nextCursor: null,
     uploadLocked: false,
+    draftTarget: latestDocument.library,
     receiptNotice: null,
     processingTimedOut: false,
     statusAnnouncement: null,
@@ -372,7 +373,7 @@ test('project page renders tabs, overview, members and the locked library', asyn
           assert.ok(empty.includes(text('projectPage.members.empty')));
         });
 
-        await t.test('documents tab locks the library and offers no upload', () => {
+        await t.test('documents tab keeps the project library layout locked', () => {
           const html = render(Page, {
             props: { ...base, page: pageState(), initialTab: 'documents', canAdmin: true },
           }).body;
@@ -384,8 +385,32 @@ test('project page renders tabs, overview, members and the locked library', asyn
             html,
             new RegExp(`aria-label="${text('documents.columns.library')}"`),
           );
-          assert.ok(!html.includes(text('documents.addDocument')));
         });
+
+        for (const [name, canAdmin, page, visible] of [
+          ['admin with open overview', true, pageState(), true],
+          [
+            'admin with archived overview',
+            true,
+            pageState({ overview: overview({ archived: true }) }),
+            false,
+          ],
+          ['non-admin', false, pageState(), false],
+          [
+            'overview not loaded',
+            true,
+            pageState({ overview: null, loaded: false, loading: true }),
+            false,
+          ],
+        ]) {
+          await t.test(`documents tab upload visibility: ${name}`, () => {
+            const html = render(Page, {
+              props: { ...base, page, initialTab: 'documents', canAdmin },
+            }).body;
+            assert.equal(html.includes(text('documents.addDocument')), visible);
+            assert.equal(/<dialog\b/.test(html), visible);
+          });
+        }
 
         // FE024-008: the "My conversations" tab.
         await t.test('my conversations tab lists, pages and reports states', () => {

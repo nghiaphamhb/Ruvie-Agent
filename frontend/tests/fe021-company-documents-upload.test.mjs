@@ -26,7 +26,7 @@ function owner(t, onexpired = () => {}, onadminrequired) {
     onadminrequired,
   });
   t.after(() => state.dispose());
-  state.openUpload();
+  state.openUpload({ type: 'company', project: null });
   state.selectFiles([new File(['guide'], 'guide.txt', { type: 'text/plain' })]);
   state.setTitle('  Guide  ');
   return state;
@@ -71,6 +71,7 @@ test('a second followed completion replaces the first announcement', async (t) =
   t.mock.timers.tick(2000);
   await flush();
   assert.deepEqual(state.statusAnnouncement, { title: 'Guide 1', status: 'ready' });
+  state.openUpload({ type: 'company', project: null });
   state.selectFiles([new File(['two'], 'two.txt', { type: 'text/plain' })]);
   await state.submitUpload();
   t.mock.timers.tick(2000);
@@ -139,13 +140,13 @@ test('admin_required locks and discards once until access is restored with a new
   assert.equal(state.draftFile, null);
   assert.equal(state.draftTitle, '');
   assert.equal(state.formError, null);
-  state.openUpload();
+  state.openUpload({ type: 'company', project: null });
   await state.submitUpload();
   assert.equal(state.uploadOpen, false);
   assert.equal(fetch.mock.callCount(), 1);
   state.restoreUpload();
   assert.equal(state.uploadLocked, false);
-  state.openUpload();
+  state.openUpload({ type: 'company', project: null });
   state.selectFiles([new File(['new'], 'new.txt', { type: 'text/plain' })]);
   fetch.mock.mockImplementation(async (_url, options) => {
     ids.push(options.body.get('request_id'));
@@ -219,7 +220,11 @@ for (const outcome of ['network', 403, 422, 500, 202]) {
     assert.equal(state.uploadLocked, false);
     if (outcome === 202) {
       assert.equal(state.items[0].document_id, 'late');
-      assert.deepEqual(state.receiptNotice, { title: 'Guide late', hiddenByFilter: false });
+      assert.deepEqual(state.receiptNotice, {
+        title: 'Guide late',
+        hiddenByFilter: false,
+        library: { type: 'company', project: null },
+      });
     } else assert.deepEqual([...state.items], []);
   });
 }
@@ -232,7 +237,7 @@ test('optional permission callback is safe and dispose resets the lock permanent
   state.dispose();
   assert.equal(state.uploadLocked, false);
   state.restoreUpload();
-  state.openUpload();
+  state.openUpload({ type: 'company', project: null });
   assert.equal(state.uploadOpen, false);
 });
 
@@ -290,7 +295,7 @@ test('unknown outcome reuses its request ID until the draft changes or a receipt
   accept = true;
   await state.submitUpload();
   assert.equal(ids[5], ids[4]);
-  state.openUpload();
+  state.openUpload({ type: 'company', project: null });
   state.selectFiles([new File(['guide'], 'guide.txt', { type: 'text/plain' })]);
   await state.submitUpload();
   assert.notEqual(ids[6], ids[5]);
@@ -408,7 +413,11 @@ test('receipt prepends one row, clears the draft and survives stale and duplicat
   assert.equal(state.draftFile, null);
   assert.equal(state.draftTitle, '');
   assert.equal(state.draftTitleEdited, false);
-  assert.deepEqual(state.receiptNotice, { title: 'Guide one', hiddenByFilter: false });
+  assert.deepEqual(state.receiptNotice, {
+    title: 'Guide one',
+    hiddenByFilter: false,
+    library: { type: 'company', project: null },
+  });
   await state.reload();
   assert.deepEqual(
     state.items.map((item) => item.document_id),
@@ -431,7 +440,11 @@ for (const filter of ['query', 'status']) {
     else await state.setStatus('ready');
     await state.submitUpload();
     assert.deepEqual([...state.items], []);
-    assert.deepEqual(state.receiptNotice, { title: 'Guide one', hiddenByFilter: true });
+    assert.deepEqual(state.receiptNotice, {
+      title: 'Guide one',
+      hiddenByFilter: true,
+      library: { type: 'company', project: null },
+    });
   });
 }
 
@@ -453,6 +466,7 @@ test('two accepted documents poll every two seconds and stop independently at te
     });
   });
   await state.submitUpload();
+  state.openUpload({ type: 'company', project: null });
   state.selectFiles([new File(['second'], 'second.txt', { type: 'text/plain' })]);
   await state.submitUpload();
   t.mock.timers.tick(1999);
@@ -619,7 +633,11 @@ test('a company receipt is not added while a project library is listed', async (
     state.items.map((item) => item.document_id),
     ['p1'],
   );
-  assert.deepEqual(state.receiptNotice, { title: 'Guide new', hiddenByFilter: true });
+  assert.deepEqual(state.receiptNotice, {
+    title: 'Guide new',
+    hiddenByFilter: true,
+    library: { type: 'company', project: null },
+  });
 
   // Back on the company library, the receipt shows with its company library.
   await state.setLibrary({ type: 'company' });

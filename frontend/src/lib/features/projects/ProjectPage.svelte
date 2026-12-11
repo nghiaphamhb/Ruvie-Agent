@@ -3,6 +3,7 @@
   import { i18n } from '../../i18n/index.ts';
   import Icon from '../../shared/Icon.svelte';
   import DocumentsView from '../documents/DocumentsView.svelte';
+  import type { LibraryRef } from '../documents/documents-api.ts';
   import type { createDocumentsState } from '../documents/documents-state.svelte.ts';
   import type { createProjectPageState } from './project-page-state.svelte.ts';
   import type { createProjectMembersAdminState } from './project-members-admin-state.svelte.ts';
@@ -59,8 +60,23 @@
   const tabButtons: Record<string, HTMLButtonElement | undefined> = {};
 
   const library = $derived({ type: 'project' as const, projectId: page.projectId });
+  // Upload goes to this project while it is open; archived or not loaded hides upload.
+  const uploadTarget = $derived.by((): LibraryRef | null => {
+    const overview = page.overview;
+    if (!overview || overview.archived) return null;
+    const { id, code, name } = overview;
+    return { type: 'project', project: { id, code, name, archived: false } };
+  });
   const counts = $derived(page.overview?.documents);
   const statuses = ['ready', 'running', 'pending', 'failed'] as const;
+
+  /** Return a failed document's error code only when it is a short machine code safe to show. */
+  function safeErrorCode(document: { status: string; error_code: string | null }) {
+    const code = document.error_code;
+    return document.status === 'failed' && code !== null && /^[a-z0-9_]{1,64}$/.test(code)
+      ? code
+      : null;
+  }
 
   let addOpen = $state(false);
   let removing = $state<AdminProjectMember | null>(null);
@@ -192,33 +208,62 @@
         </dl>
 
         <h2>{$i18n.t('projectPage.documentCounts')}</h2>
+        <p class="section-hint">{$i18n.t('projectPage.documentCountsHint')}</p>
         <ul class="counts">
           {#each statuses as status (status)}
-            <li>
-              <strong>{counts?.[status] ?? 0}</strong>
-              <span>{$i18n.t(`upload.status.${status}`)}</span>
+            {@const count = counts?.[status] ?? 0}
+            <li data-status={status} class:alert={status === 'failed' && count > 0}>
+              <strong>{count}</strong>
+              <span class="status"
+                ><span class="dot" aria-hidden="true"></span>{$i18n.t(
+                  `upload.status.${status}`,
+                )}</span
+              >
             </li>
           {/each}
         </ul>
 
         <h2>{$i18n.t('projectPage.latestDocuments')}</h2>
         {#if page.latest.length}
-          <ul class="latest">
-            {#each page.latest as document (document.document_id)}
-              <li>
-                <span class="title">{document.title}</span>
-                <span>{$i18n.t(`upload.status.${document.status}`)}</span>
-                <time datetime={document.uploaded_at}
-                  >{dateFormatter.format(new Date(document.uploaded_at))}</time
-                >
-              </li>
-            {/each}
-          </ul>
+          <table class="latest">
+            <thead>
+              <tr>
+                <th scope="col">{$i18n.t('documents.columns.title')}</th>
+                <th scope="col">{$i18n.t('documents.columns.status')}</th>
+                <th scope="col">{$i18n.t('documents.columns.uploadedAt')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each page.latest as document (document.document_id)}
+                {@const errorCode = safeErrorCode(document)}
+                <tr>
+                  <td class="title">{document.title}</td>
+                  <td>
+                    <span class="status" data-status={document.status}
+                      ><span class="dot" aria-hidden="true"></span>{$i18n.t(
+                        `upload.status.${document.status}`,
+                      )}</span
+                    >
+                    {#if errorCode}
+                      <small class="error-code"
+                        >{$i18n.t('upload.errorCode', { code: errorCode })}</small
+                      >
+                    {/if}
+                  </td>
+                  <td
+                    ><time datetime={document.uploaded_at}
+                      >{dateFormatter.format(new Date(document.uploaded_at))}</time
+                    ></td
+                  >
+                </tr>
+              {/each}
+            </tbody>
+          </table>
         {:else}
           <p class="muted">{$i18n.t('projectPage.noDocuments')}</p>
         {/if}
       {:else if activeTab === 'documents'}
-        <DocumentsView {documents} {canAdmin} lockedLibrary={library} />
+        <DocumentsView {documents} {canAdmin} lockedLibrary={library} lockedTarget={uploadTarget} />
       {:else if activeTab === 'conversations' && conversations}
         {#snippet newChatButton()}
           {#if onnewchat}
@@ -419,6 +464,15 @@
     max-width: 1200px;
     margin: 0 auto;
     padding: 24px;
+    /* Status dots: same tones as the documents table (DocumentsTable.svelte). */
+    --status-pending: var(--muted);
+    --status-running: #85b7eb;
+    --status-ready: #97c459;
+    --status-failed: var(--error);
+  }
+  :global(.workspace-shell[data-theme='light']) .project-page {
+    --status-running: #185fa5;
+    --status-ready: #3b6d11;
   }
   .back {
     display: inline-flex;
@@ -543,21 +597,85 @@
   .counts strong {
     font-size: 22px;
   }
-  .counts span,
+  .counts .status,
+  .section-hint,
   .muted {
     color: var(--muted);
   }
-  .latest {
-    margin: 0;
-    padding: 0;
-    list-style: none;
+  .section-hint {
+    margin: -4px 0 0;
+    font-size: 13px;
   }
-  .latest li {
-    display: grid;
-    grid-template-columns: 1fr 140px 110px;
-    gap: 12px;
-    padding: 10px 0;
+  /* A failed count above zero stands out so it is not read as a ready document. */
+  /* Each card's border takes its status dot colour. */
+  .counts li[data-status='pending'] {
+    border-color: var(--status-pending);
+  }
+  .counts li[data-status='running'] {
+    border-color: var(--status-running);
+  }
+  .counts li[data-status='ready'] {
+    border-color: var(--status-ready);
+  }
+  .counts li[data-status='failed'] {
+    border-color: var(--status-failed);
+  }
+  .counts li.alert strong {
+    color: var(--error);
+  }
+  /* Status dots match the documents table (DocumentsTable.svelte). */
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--status-pending);
+  }
+  [data-status='running'] .dot {
+    background: var(--status-running);
+  }
+  [data-status='ready'] .dot {
+    background: var(--status-ready);
+  }
+  [data-status='failed'] .dot {
+    background: var(--status-failed);
+  }
+  .latest .status[data-status='failed'] {
+    color: var(--error);
+  }
+  .error-code {
+    display: block;
+    padding-left: calc(8px + 0.5rem);
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .latest {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+  }
+  .latest th {
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .latest th:nth-child(2) {
+    width: 200px;
+  }
+  .latest th:nth-child(3) {
+    width: 120px;
+  }
+  .latest th,
+  .latest td {
+    padding: 10px 12px 10px 0;
     border-bottom: 1px solid var(--border);
+    vertical-align: top;
   }
   /* My conversations tab: toolbar, bordered list and empty state (mockup 2026-12-11). */
   .conversation-tools {
@@ -686,7 +804,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .latest span:not(.title),
   .latest time {
     color: var(--muted);
   }

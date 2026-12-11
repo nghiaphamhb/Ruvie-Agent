@@ -3,15 +3,15 @@ import test from 'node:test';
 import {
   DocumentsApiError,
   getCompanyDocumentProcessingStatus,
-  uploadCompanyDocument,
-  buildCompanyDocumentFormData,
+  uploadDocument,
+  buildDocumentFormData,
   listLibraryDocuments,
   isCompanyDocumentStatus,
   isCompanyDocumentProcessingStatus,
   isCompanyDocument,
   isLibraryDocument,
   isLibraryDocumentsPage,
-  isUploadCompanyDocumentReceipt,
+  isUploadDocumentReceipt,
 } from '../src/lib/features/documents/documents-api.ts';
 
 // The Documents view lists the company library until the library tree arrives (FE024-002).
@@ -34,7 +34,7 @@ test('preserves known upload validation codes on HTTP 422', async (t) => {
         Response.json({ detail: { code } }, { status: 422 }),
       );
 
-      await assert.rejects(uploadCompanyDocument(uploadInput(), 'csrf-token'), (error) => {
+      await assert.rejects(uploadDocument(COMPANY, uploadInput(), 'csrf-token'), (error) => {
         assert.ok(error instanceof DocumentsApiError);
         assert.equal(error.kind, 'http');
         assert.equal(error.status, 422);
@@ -53,7 +53,7 @@ test('discards unknown upload validation codes on HTTP 422', async (t) => {
     Response.json({ detail: { code: 'private server details' } }, { status: 422 }),
   );
 
-  await assert.rejects(uploadCompanyDocument(uploadInput(), 'csrf-token'), {
+  await assert.rejects(uploadDocument(COMPANY, uploadInput(), 'csrf-token'), {
     name: 'DocumentsApiError',
     kind: 'http',
     status: 422,
@@ -106,7 +106,7 @@ test('rejects invalid document processing statuses', () => {
 const documentRequests = [
   ['status', (signal) => getCompanyDocumentProcessingStatus('document-1', signal)],
   ['list', (signal) => listLibraryDocuments(COMPANY, {}, signal)],
-  ['upload', (signal) => uploadCompanyDocument(uploadInput(), 'csrf-token', signal)],
+  ['upload', (signal) => uploadDocument(COMPANY, uploadInput(), 'csrf-token', signal)],
 ];
 
 test('requests document status with an encoded ID, cookies and no cache', async (t) => {
@@ -194,7 +194,7 @@ test('a reader can list documents but receives admin_required when uploading', a
   });
 
   assert.deepEqual(await listLibraryDocuments(COMPANY), page);
-  await assert.rejects(uploadCompanyDocument(uploadInput(), 'reader-csrf'), {
+  await assert.rejects(uploadDocument(COMPANY, uploadInput(), 'reader-csrf'), {
     name: 'DocumentsApiError',
     kind: 'http',
     status: 403,
@@ -337,7 +337,7 @@ test('uploads multipart data with cookies and CSRF and returns the receipt', asy
     Response.json(receipt, { status: 202 }),
   );
 
-  assert.deepEqual(await uploadCompanyDocument(input, 'csrf-token'), receipt);
+  assert.deepEqual(await uploadDocument(COMPANY, input, 'csrf-token'), receipt);
   assert.equal(fetchMock.mock.callCount(), 1);
 
   const [url, options] = fetchMock.mock.calls[0].arguments;
@@ -365,7 +365,7 @@ test('returns safe upload HTTP errors without retrying', async (t) => {
         async () => new Response('private server details', { status }),
       );
 
-      await assert.rejects(uploadCompanyDocument(uploadInput(), 'csrf-token'), (error) => {
+      await assert.rejects(uploadDocument(COMPANY, uploadInput(), 'csrf-token'), (error) => {
         assert.ok(error instanceof DocumentsApiError);
         assert.equal(error.kind, 'http');
         assert.equal(error.status, status);
@@ -382,7 +382,7 @@ test('returns a safe network error without retrying the upload', async (t) => {
     throw new TypeError('private network details');
   });
 
-  await assert.rejects(uploadCompanyDocument(uploadInput(), 'csrf-token'), (error) => {
+  await assert.rejects(uploadDocument(COMPANY, uploadInput(), 'csrf-token'), (error) => {
     assert.ok(error instanceof DocumentsApiError);
     assert.equal(error.kind, 'network');
     assert.equal(error.message, 'Documents request failed.');
@@ -396,7 +396,7 @@ test('rejects upload success responses other than HTTP 202', async (t) => {
     await t.test(`HTTP ${status}`, async (t) => {
       t.mock.method(globalThis, 'fetch', async () => new Response(null, { status }));
 
-      await assert.rejects(uploadCompanyDocument(uploadInput(), 'csrf-token'), {
+      await assert.rejects(uploadDocument(COMPANY, uploadInput(), 'csrf-token'), {
         name: 'DocumentsApiError',
         kind: 'invalid_response',
       });
@@ -418,7 +418,7 @@ test('rejects malformed or mismatched upload receipts', async (t) => {
     await t.test(name, async (t) => {
       t.mock.method(globalThis, 'fetch', async () => response());
 
-      await assert.rejects(uploadCompanyDocument(uploadInput(), 'csrf-token'), {
+      await assert.rejects(uploadDocument(COMPANY, uploadInput(), 'csrf-token'), {
         name: 'DocumentsApiError',
         kind: 'invalid_response',
       });
@@ -437,7 +437,7 @@ test('passes the signal and preserves cancellation during upload', async (t) => 
   });
 
   await assert.rejects(
-    uploadCompanyDocument(uploadInput(), 'csrf-token', controller.signal),
+    uploadDocument(COMPANY, uploadInput(), 'csrf-token', controller.signal),
     (error) => error === aborted,
   );
 });
@@ -456,14 +456,14 @@ test('preserves cancellation while reading the upload receipt', async (t) => {
   }));
 
   await assert.rejects(
-    uploadCompanyDocument(uploadInput(), 'csrf-token', controller.signal),
+    uploadDocument(COMPANY, uploadInput(), 'csrf-token', controller.signal),
     (error) => error === aborted,
   );
 });
 
 test('accepts a valid upload receipt', () => {
   assert.equal(
-    isUploadCompanyDocumentReceipt({
+    isUploadDocumentReceipt({
       request_id: 'upload-1',
       document: document({ status: 'pending' }),
     }),
@@ -486,7 +486,7 @@ test('rejects invalid upload receipts', () => {
   ];
 
   invalidValues.forEach((value, index) => {
-    assert.equal(isUploadCompanyDocumentReceipt(value), false, `Invalid receipt fixture ${index}`);
+    assert.equal(isUploadDocumentReceipt(value), false, `Invalid receipt fixture ${index}`);
   });
 });
 
@@ -494,7 +494,7 @@ test('builds multipart data with only the agreed upload fields', async () => {
   const file = new File(['VPN guide'], 'vpn-guide.txt', {
     type: 'text/plain',
   });
-  const form = buildCompanyDocumentFormData({
+  const form = buildDocumentFormData({
     file,
     title: '  VPN Guide  ',
     request_id: 'upload-1',

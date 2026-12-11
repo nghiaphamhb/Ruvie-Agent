@@ -29,7 +29,7 @@ test('upload panel renders localized drafts and accessible validation errors', a
       '/src/lib/features/documents/documents-state.svelte.ts',
     );
     const { default: UploadDialog } = await server.ssrLoadModule(
-      '/src/lib/features/documents/CompanyDocumentUploadDialog.svelte',
+      '/src/lib/features/documents/DocumentUploadDialog.svelte',
     );
     const { render } = await server.ssrLoadModule('svelte/server');
     const { initI18n, setLocale, i18n } = await server.ssrLoadModule('/src/lib/i18n/index.ts');
@@ -39,6 +39,8 @@ test('upload panel renders localized drafts and accessible validation errors', a
       await setLocale('en-US');
       const documents = createDocumentsState({ csrfToken: 'csrf', onexpired() {} });
       t.after(() => documents.dispose());
+      documents.library = { type: 'company' };
+      documents.openUpload({ type: 'company', project: null });
       t.mock.method(
         globalThis,
         'fetch',
@@ -49,16 +51,20 @@ test('upload panel renders localized drafts and accessible validation errors', a
             );
           }),
       );
-      documents.openUpload();
+      documents.openUpload({ type: 'company', project: null });
       documents.selectFiles([new File(['guide'], 'guide.txt', { type: 'text/plain' })]);
       void documents.submitUpload();
-      const html = render(Panel, { props: { documents } }).body;
+      const html = render(Panel, {
+        props: { documents, targets: [{ type: 'company', project: null }] },
+      }).body;
       assert.match(html, /<form\b[^>]*aria-busy="true"/);
       assert.match(html, /<fieldset\b[^>]*\sdisabled/);
       const footer = html.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/)[0];
       assert.equal((footer.match(/<button\b[^>]*\sdisabled/g) ?? []).length, 2);
       assert.ok(footer.includes('Uploading…'));
-      const dialog = render(UploadDialog, { props: { documents } }).body;
+      const dialog = render(UploadDialog, {
+        props: { documents, targets: [{ type: 'company', project: null }] },
+      }).body;
       const header = dialog.match(/<header\b[^>]*>[\s\S]*?<\/header>/)[0];
       assert.match(header, /<button\b[^>]*\sdisabled/);
     });
@@ -78,13 +84,17 @@ test('upload panel renders localized drafts and accessible validation errors', a
         off();
         const documents = createDocumentsState({ csrfToken: 'csrf', onexpired() {} });
         t.after(() => documents.dispose());
+        documents.library = { type: 'company' };
+        documents.openUpload({ type: 'company', project: null });
         documents.selectFiles([new File(['guide'], 'guide.txt', { type: 'text/plain' })]);
         t.mock.method(globalThis, 'fetch', async () => {
           if (status === null) throw new TypeError('offline');
           return Response.json({}, { status });
         });
         await documents.submitUpload();
-        const html = render(Panel, { props: { documents } }).body;
+        const html = render(Panel, {
+          props: { documents, targets: [{ type: 'company', project: null }] },
+        }).body;
         const message = current.t(
           code ? 'documents.upload.errors.' + code : 'documents.upload.unknown',
         );
@@ -96,8 +106,12 @@ test('upload panel renders localized drafts and accessible validation errors', a
     await t.test('vi-VN empty draft renders a single drop button without a file row', async (t) => {
       const documents = createDocumentsState({ onexpired() {} });
       t.after(() => documents.dispose());
+      documents.library = { type: 'company' };
+      documents.openUpload({ type: 'company', project: null });
       await setLocale('vi-VN');
-      const html = render(Panel, { props: { documents } }).body;
+      const html = render(Panel, {
+        props: { documents, targets: [{ type: 'company', project: null }] },
+      }).body;
       for (const text of [
         'Phạm vi',
         'Kho công ty - người dùng trong công ty có thể đọc',
@@ -145,12 +159,16 @@ test('upload panel renders localized drafts and accessible validation errors', a
     await t.test('en-US selected file escapes its name and suggested title', async (t) => {
       const documents = createDocumentsState({ onexpired() {} });
       t.after(() => documents.dispose());
+      documents.library = { type: 'company' };
+      documents.openUpload({ type: 'company', project: null });
       await setLocale('en-US');
       const file = new File(['pdf'], '<img src=x onerror=alert(1)>.pdf', {
         type: 'application/pdf',
       });
       documents.selectFiles([file]);
-      const html = render(Panel, { props: { documents } }).body;
+      const html = render(Panel, {
+        props: { documents, targets: [{ type: 'company', project: null }] },
+      }).body;
       assert.match(html, /&lt;img src=x onerror=alert\(1\)(?:>|&gt;)\.pdf/);
       const fileRow = html.match(
         /<div\b[^>]*class="[^"]*\bfile-row\b[^>]*>[\s\S]*?<\/button>\s*<\/div>/,
@@ -173,12 +191,16 @@ test('upload panel renders localized drafts and accessible validation errors', a
       async (t) => {
         const documents = createDocumentsState({ onexpired() {} });
         t.after(() => documents.dispose());
+        documents.library = { type: 'company' };
+        documents.openUpload({ type: 'company', project: null });
         await setLocale('ru-RU');
         const fileA = new File(['guide'], 'previous-guide.pdf', { type: 'application/pdf' });
         const fileB = new File(['other'], 'other.pdf', { type: 'application/pdf' });
         documents.selectFiles([fileA]);
         documents.selectFiles([fileA, fileB]);
-        const html = render(Panel, { props: { documents } }).body;
+        const html = render(Panel, {
+          props: { documents, targets: [{ type: 'company', project: null }] },
+        }).body;
         const error = html.match(
           /<([a-z][\w-]*)\b[^>]*\bid="upload-file-error"[^>]*>[\s\S]*?<\/\1>/,
         )?.[0];
@@ -198,9 +220,13 @@ test('upload panel renders localized drafts and accessible validation errors', a
       async (t) => {
         const documents = createDocumentsState({ onexpired() {} });
         t.after(() => documents.dispose());
+        documents.library = { type: 'company' };
+        documents.openUpload({ type: 'company', project: null });
         await setLocale('vi-VN');
         documents.validateDraft();
-        const html = render(Panel, { props: { documents } }).body;
+        const html = render(Panel, {
+          props: { documents, targets: [{ type: 'company', project: null }] },
+        }).body;
         assert.ok(html.includes('Hãy chọn một file.'));
         assert.ok(html.includes('Hãy nhập tên tài liệu.'));
         const input = titleInput(html);
@@ -212,8 +238,12 @@ test('upload panel renders localized drafts and accessible validation errors', a
     await t.test('an unvalidated title is valid and has no error description', async (t) => {
       const documents = createDocumentsState({ onexpired() {} });
       t.after(() => documents.dispose());
+      documents.library = { type: 'company' };
+      documents.openUpload({ type: 'company', project: null });
       await setLocale('vi-VN');
-      const html = render(Panel, { props: { documents } }).body;
+      const html = render(Panel, {
+        props: { documents, targets: [{ type: 'company', project: null }] },
+      }).body;
       const input = titleInput(html);
       assert.match(input, /\baria-invalid="false"/);
       assert.doesNotMatch(input, /\saria-describedby(?:\s|=|\/?>)/);
@@ -224,18 +254,24 @@ test('upload panel renders localized drafts and accessible validation errors', a
       async (t) => {
         const documents = createDocumentsState({ onexpired() {} });
         t.after(() => documents.dispose());
+        documents.library = { type: 'company' };
+        documents.openUpload({ type: 'company', project: null });
         await setLocale('en-US');
         const file = new File(['guide'], 'guide.txt', { type: 'text/plain' });
-        documents.openUpload();
+        documents.openUpload({ type: 'company', project: null });
         documents.selectFiles([file]);
         documents.setTitle('My retained guide');
-        const html = render(Panel, { props: { documents } }).body;
+        const html = render(Panel, {
+          props: { documents, targets: [{ type: 'company', project: null }] },
+        }).body;
         assert.match(html, /<footer\b[^>]*>[\s\S]*?<button\b[^>]*>\s*Cancel\s*<\/button>/);
         documents.closeUpload();
         assert.equal(documents.uploadOpen, false);
         assert.equal(documents.draftFile, file);
         assert.equal(documents.draftTitle, 'My retained guide');
-        const closed = render(Panel, { props: { documents } }).body;
+        const closed = render(Panel, {
+          props: { documents, targets: [{ type: 'company', project: null }] },
+        }).body;
         assert.ok(closed.includes('guide.txt'));
         assert.match(titleInput(closed), /value="My retained guide"/);
       },

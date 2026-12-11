@@ -125,6 +125,8 @@ try {
   });
   await dialog.locator('.file-row').waitFor();
   await dialog.locator('#upload-title').fill(title);
+  // Since F025 the "All" library asks for the target library before it can submit.
+  await dialog.locator('#upload-target').selectOption('company');
   const [uploadResponse] = await Promise.all([
     admin.waitForResponse((r) => new URL(r.url()).pathname === '/admin/documents/company'),
     dialog.getByRole('button', { name: catalog['documents.upload.submit'], exact: true }).click(),

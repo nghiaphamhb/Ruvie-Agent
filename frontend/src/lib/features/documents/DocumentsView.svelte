@@ -4,10 +4,14 @@
   import ColumnFilterMenu from '../../shared/ColumnFilterMenu.svelte';
   import Icon from '../../shared/Icon.svelte';
   import type { ProjectSummary } from '../projects/projects-api.ts';
-  import CompanyDocumentUploadDialog from './CompanyDocumentUploadDialog.svelte';
+  import DocumentUploadDialog from './DocumentUploadDialog.svelte';
   import DocumentsTable from './DocumentsTable.svelte';
   import LibraryTree from './LibraryTree.svelte';
-  import { isCompanyDocumentStatus, type LibrarySelection } from './documents-api.ts';
+  import {
+    isCompanyDocumentStatus,
+    type LibraryRef,
+    type LibrarySelection,
+  } from './documents-api.ts';
   import type { createDocumentsState } from './documents-state.svelte.ts';
 
   /**
@@ -26,6 +30,7 @@
     onretryprojects,
     onprojectsstale = () => {},
     lockedLibrary,
+    lockedTarget = null,
   }: {
     documents: ReturnType<typeof createDocumentsState>;
     canAdmin?: boolean;
@@ -36,16 +41,44 @@
     /** Called when a project library answered 404, so the Projects owner can reload. */
     onprojectsstale?: () => void;
     lockedLibrary?: LibrarySelection;
+    /**
+     * Upload target of a locked library: the page's project while it is open; null when it
+     * is archived or not loaded yet, which hides upload.
+     */
+    lockedTarget?: LibraryRef | null;
   } = $props();
 
   const library = $derived(lockedLibrary ?? documents.library);
 
+  // Library an upload goes to from here: the caller's target for a locked library; null
+  // under "all" (the dialog asks), the company library, or the listed project while it is
+  // known and not archived.
+  const currentTarget = $derived.by((): LibraryRef | null => {
+    if (lockedLibrary) return lockedTarget;
+    if (library.type === 'all') return null;
+    if (library.type === 'company') return { type: 'company', project: null };
+    const projectId = library.projectId;
+    const project = projects.find((item) => item.id === projectId);
+    return project && !project.archived ? { type: 'project', project } : null;
+  });
+
+  // Libraries offered by the dialog's target picker: never an archived project. A locked
+  // library offers only its own target, never another library.
+  const uploadTargets = $derived.by((): LibraryRef[] => {
+    if (lockedLibrary) return currentTarget ? [currentTarget] : [];
+    return [
+      { type: 'company', project: null },
+      ...projects
+        .filter((project) => !project.archived)
+        .map((project): LibraryRef => ({ type: 'project', project })),
+    ];
+  });
+
   // WorkspacePage drops the draft when the role is lost, even while this view is not shown.
   // After a 403 admin_required the owner locks upload until the role is confirmed again.
-  // Upload goes to the company library only (project upload arrives with F025), so it is
-  // offered where company documents are listed.
+  // A project library, locked or not, offers upload only while the project is open.
   const canUpload = $derived(
-    canAdmin && !documents.uploadLocked && library.type !== 'project' && !lockedLibrary,
+    canAdmin && !documents.uploadLocked && (library.type === 'all' || currentTarget !== null),
   );
 
   const filtered = $derived(documents.query.trim().length > 0 || documents.status !== undefined);
@@ -137,10 +170,17 @@
     void documents.setStatus(undefined);
   }
 
-  /** Clear the filters that hide the accepted document, then hide the receipt notice. */
+  /** Clear the filters that hide the accepted document, open its library, hide the notice. */
   function showReceiptDocument() {
     clearFilters();
-    if (library.type === 'project') selectLibrary({ type: 'company' });
+    const target = documents.receiptNotice?.library;
+    if (target && library.type !== 'all') {
+      selectLibrary(
+        target.type === 'company'
+          ? { type: 'company' }
+          : { type: 'project', projectId: target.project.id },
+      );
+    }
     documents.dismissReceipt();
   }
 </script>
@@ -186,7 +226,7 @@
           <Icon name="retry" />
         </button>
         {#if canUpload}
-          <button type="button" class="primary" onclick={() => documents.openUpload()}>
+          <button type="button" class="primary" onclick={() => documents.openUpload(currentTarget)}>
             <Icon name="plus" size={18} />
             {$i18n.t('documents.addDocument')}
           </button>
@@ -297,7 +337,7 @@
       {statusHeader}
     />
     {#if canUpload}
-      <CompanyDocumentUploadDialog {documents} />
+      <DocumentUploadDialog {documents} targets={uploadTargets} />
     {/if}
     <!-- Always mounted, so screen readers notice when the text changes. -->
     <p class="sr-only" role="status">
@@ -312,7 +352,7 @@
 
 {#snippet adminEmptyAction()}
   <p class="empty-hint">{$i18n.t('documents.emptyAdminHint')}</p>
-  <button type="button" class="primary" onclick={() => documents.openUpload()}>
+  <button type="button" class="primary" onclick={() => documents.openUpload(currentTarget)}>
     <Icon name="plus" size={18} />
     {$i18n.t('documents.addDocument')}
   </button>

@@ -1,4 +1,6 @@
-"""Company document upload HTTP boundary: POST /admin/documents/company.
+"""Document upload HTTP boundary for administrators.
+
+Routes: ``POST /admin/documents/company`` and ``POST /admin/documents/projects/{project_id}``.
 
 Upload rules live in the service; errors use the library route class in ``ruvie.api.documents``.
 """
@@ -58,6 +60,34 @@ async def _read_form(request: Request) -> tuple[str | None, str | None, str | No
         await form.close()
 
 
+async def _upload_to(
+    request: Request,
+    user_id: str,
+    session: Session,
+    blob_store: BlobStore,
+    settings: Settings,
+    target: UploadTarget,
+) -> CompanyDocumentUploadReceipt:
+    """Check CSRF and the admin role, read the form, then upload to ``target``.
+
+    The role is checked before the body is read; the service decides whether the
+    target accepts documents.
+
+    Returns:
+        The 202 receipt; a repeated ``request_id`` returns the first document.
+    """
+    verify_csrf(request, user_id, session)
+    AdminAccountService(session).require_admin(user_id)
+    session.rollback()  # End the read transaction before the potentially slow body read.
+    request_id, title, filename, content = await _read_form(request)
+    service = DocumentUploadService(session, blob_store, settings.embedding_profile)
+    view = await run_in_threadpool(
+        service.upload,
+        DocumentUploadRequest(user_id, target, request_id, title, filename, content),
+    )
+    return CompanyDocumentUploadReceipt(request_id=request_id or "", document=to_company_document(view))
+
+
 @router.post("/admin/documents/company", status_code=202, response_model=CompanyDocumentUploadReceipt)
 async def upload_company_document(
     request: Request,
@@ -70,13 +100,23 @@ async def upload_company_document(
 
     Origin, session, CSRF and the current admin role are checked before the body is read.
     """
-    verify_csrf(request, user_id, session)
-    AdminAccountService(session).require_admin(user_id)
-    session.rollback()  # End the read transaction before the potentially slow body read.
-    request_id, title, filename, content = await _read_form(request)
-    service = DocumentUploadService(session, blob_store, settings.embedding_profile)
-    view = await run_in_threadpool(
-        service.upload,
-        DocumentUploadRequest(user_id, UploadTarget.company(), request_id, title, filename, content),
-    )
-    return CompanyDocumentUploadReceipt(request_id=request_id or "", document=to_company_document(view))
+    return await _upload_to(request, user_id, session, blob_store, settings, UploadTarget.company())
+
+
+@router.post(
+    "/admin/documents/projects/{project_id}", status_code=202, response_model=CompanyDocumentUploadReceipt
+)
+async def upload_project_document(
+    project_id: str,
+    request: Request,
+    user_id: str = Depends(get_authenticated_user_id),
+    session: Session = Depends(get_session),
+    blob_store: BlobStore = Depends(get_blob_store),
+    settings: Settings = Depends(get_settings),
+) -> CompanyDocumentUploadReceipt:
+    """POST multipart ``file``, ``title``, ``request_id`` -> 202 receipt for one project library.
+
+    Same checks and form as the company upload. A missing or purged project answers
+    404 ``project_not_found``; an archived project answers 409 ``project_archived``.
+    """
+    return await _upload_to(request, user_id, session, blob_store, settings, UploadTarget.project(project_id))
