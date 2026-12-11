@@ -37,6 +37,7 @@ function owner(library, items = [companyRow, projectRow]) {
     library,
     nextCursor: null,
     uploadLocked: false,
+    draftTarget: null,
     receiptNotice: null,
     processingTimedOut: false,
     statusAnnouncement: null,
@@ -213,7 +214,9 @@ test('documents library renders the tree, Library column and locked view', async
           }).body;
           assert.match(html, /<nav\b/);
           // Filters live in the column headers, never in a standalone select.
-          assert.doesNotMatch(html, /<select\b/);
+          const table = html.match(/<table\b[\s\S]*?<\/table>/)?.[0];
+          assert.ok(table);
+          assert.doesNotMatch(table, /<select\b/);
           assert.ok(headers(html).includes(text('documents.columns.library')));
           assert.ok(headers(html).includes(text('documents.columns.status')));
           assert.equal(html.match(/class="column-filter[ "]/g).length, 2);
@@ -257,24 +260,27 @@ test('documents library renders the tree, Library column and locked view', async
           assert.ok(empty.includes(text('documents.empty')));
         });
 
-        await t.test('a project library keeps its header filter and hides the upload', () => {
-          const html = render(View, {
-            props: {
-              documents: owner({ type: 'project', projectId: 'p-alpha' }, [projectRow]),
-              projects,
-              canAdmin: true,
-            },
-          }).body;
-          // The header names the chosen library, so the filter can be changed in place.
-          assert.ok(headers(html).includes('Alpha project'));
-          assert.ok(
-            menuOptions(html, text('documents.columns.library')).some(
-              ([label, checked]) => label === 'Alpha project' && checked,
-            ),
-          );
-          assert.ok(!html.includes(text('documents.addDocument')));
-          assert.doesNotMatch(html, /<dialog\b/);
-        });
+        await t.test(
+          'an open project library keeps its header filter and offers admin upload',
+          () => {
+            const html = render(View, {
+              props: {
+                documents: owner({ type: 'project', projectId: 'p-alpha' }, [projectRow]),
+                projects,
+                canAdmin: true,
+              },
+            }).body;
+            // The header names the chosen library, so the filter can be changed in place.
+            assert.ok(headers(html).includes('Alpha project'));
+            assert.ok(
+              menuOptions(html, text('documents.columns.library')).some(
+                ([label, checked]) => label === 'Alpha project' && checked,
+              ),
+            );
+            assert.ok(html.includes(text('documents.addDocument')));
+            assert.match(html, /<dialog\b/);
+          },
+        );
 
         await t.test('a locked library has no tree, filter, column or upload', () => {
           const locked = { type: 'project', projectId: 'p-alpha' };

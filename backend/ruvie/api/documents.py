@@ -31,11 +31,11 @@ from ruvie.services.documents.library import (
     LibraryProjectNotFound,
 )
 from ruvie.services.documents.library_view import CompanyDocumentView, LibraryDocumentView
-from ruvie.services.documents.upload import DocumentUploadError
+from ruvie.services.documents.upload import DocumentUploadError, ProjectArchivedError, ProjectNotFoundError
 
 
 class CompanyDocumentsRoute(SafeRoute):
-    """Library list, status and company upload: safe ``{detail: {code}}`` bodies, no caching."""
+    """Library list, status and company/project upload: safe ``{detail: {code}}`` bodies, no caching."""
 
     origin_code = "origin_not_allowed"
     errors = (
@@ -44,6 +44,9 @@ class CompanyDocumentsRoute(SafeRoute):
         ((DocumentUploadError, CompanyLibraryRequestError), 422, lambda error, request: error.code),
         # Missing, purged and not-open projects look the same.
         (LibraryProjectNotFound, 404, "project_not_found"),
+        # Upload target: missing or purged project, or an archived one.
+        (ProjectNotFoundError, 404, "project_not_found"),
+        (ProjectArchivedError, 409, "project_archived"),
     )
 
     def fallback(self, request):
@@ -151,7 +154,7 @@ def get_company_document_status(
     user_id: str = Depends(get_authenticated_user_id),
     session: Session = Depends(get_session),
 ) -> CompanyDocumentProcessingStatus:
-    """GET one company document's state; 404 when it is missing or not readable."""
+    """GET one readable document's state (company or project); 404 when missing or unreadable."""
     view = CompanyDocumentListService(session).get(user_id, document_id)
     if view is None:
         raise HTTPException(status_code=404, detail={"code": "document_not_found"})

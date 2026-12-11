@@ -77,7 +77,7 @@ test('document literal and dynamic translation keys exist in every locale', asyn
     'DocumentsTable',
     'LibraryTree',
     'DocumentUploadPanel',
-    'CompanyDocumentUploadDialog',
+    'DocumentUploadDialog',
   ]) {
     const source = await readFile(
       new URL(`../src/lib/features/documents/${name}.svelte`, import.meta.url),

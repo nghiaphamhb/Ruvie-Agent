@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -59,7 +60,15 @@ class DocumentUploadError(ValueError):
 
 
 class ProjectNotFoundError(LookupError):
-    """The target project does not exist."""
+    """The target project does not exist or has been purged."""
+
+
+class ProjectArchivedError(Exception):
+    """The target project is archived and accepts no new documents."""
+
+    def __init__(self, project_id: str) -> None:
+        super().__init__(project_id)
+        self.project_id = project_id
 
 
 @dataclass(frozen=True)
@@ -103,7 +112,8 @@ class DocumentUploadService:
 
         The administrator row is locked for the transaction, so concurrent requests
         from the same admin run one after another and a repeated ``request_id`` finds
-        the first result instead of creating a second document.
+        the first result instead of creating a second document. A target project row
+        is locked too, so a concurrent archive or purge waits for this upload to end.
 
         Args:
             request: Target, form values and the session actor. ``request_id``
@@ -116,7 +126,8 @@ class DocumentUploadService:
         Raises:
             AuthenticationRequired: The actor no longer exists or is inactive.
             AdminRequired: The actor is not an administrator.
-            ProjectNotFoundError: The target project does not exist.
+            ProjectNotFoundError: The target project does not exist or was purged.
+            ProjectArchivedError: The target project is archived.
             DocumentUploadError: The input breaks one contract rule (422 code).
         """
         request_id = request.request_id or ""
@@ -129,9 +140,7 @@ class DocumentUploadService:
             return earlier
         target = request.target
         if target.scope == "project":
-            if not target.project_id or self.session.get(Project, target.project_id) is None:
-                self.session.rollback()
-                raise ProjectNotFoundError(target.project_id)
+            self._require_open_project(target.project_id)
         elif target.scope != "company":
             raise DocumentUploadError("validation_error")
 
@@ -163,6 +172,31 @@ class DocumentUploadService:
         if view is None:
             raise RuntimeError("stored document is missing")
         return view
+
+    def _require_open_project(self, project_id: str | None) -> None:
+        """Lock the target project row until the transaction ends and require it to be open.
+
+        Archive and purge lock the same row after the administrator row, so they wait
+        for this upload instead of changing the project between the check and the commit.
+
+        Raises:
+            ProjectNotFoundError: The project ID is missing, unknown or purged.
+            ProjectArchivedError: The project is archived.
+        """
+        project = None
+        if project_id:
+            project = self.session.scalar(
+                select(Project)
+                .where(Project.id == project_id, Project.deleted_at.is_(None))
+                .execution_options(populate_existing=True)
+                .with_for_update()
+            )
+        if project is None:
+            self.session.rollback()
+            raise ProjectNotFoundError(project_id)
+        if project.archived_at is not None:
+            self.session.rollback()
+            raise ProjectArchivedError(project.id)
 
     def _validate(self, request: DocumentUploadRequest) -> tuple[str, str, bytes, str]:
         """Check title, then file presence, size and type; return cleaned values."""
