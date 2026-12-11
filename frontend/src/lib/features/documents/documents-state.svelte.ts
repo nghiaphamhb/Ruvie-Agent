@@ -1,11 +1,13 @@
 import {
   DocumentsApiError,
   getCompanyDocumentProcessingStatus,
-  listCompanyDocuments,
+  listLibraryDocuments,
   uploadCompanyDocument,
   type CompanyDocument,
   type CompanyDocumentStatus,
-} from './company-documents-api.ts';
+  type LibraryDocument,
+  type LibrarySelection,
+} from './documents-api.ts';
 
 /** Largest accepted upload: 25 MiB, counted in bytes. */
 export const MAX_COMPANY_DOCUMENT_BYTES = 26_214_400;
@@ -106,25 +108,32 @@ export function validateDocumentTitle(title: string): DocumentTitleError | null 
  *   onexpired: Called once when the server answers 401; the owner is disposed first.
  *   onadminrequired: Called when the server refuses an upload with 403 admin_required.
  *     Upload stays locked until the caller confirms the role and calls restoreUpload.
+ *   library: First library to list; all readable documents by default. A view that locks
+ *     one library (the project page) creates its own owner with that library.
  */
-export function createCompanyDocumentsState({
+export function createDocumentsState({
   csrfToken,
   onexpired,
   onadminrequired = () => {},
+  library = { type: 'all' },
 }: {
   csrfToken: string;
   onexpired: () => void;
   onadminrequired?: () => void;
+  library?: LibrarySelection;
 }) {
   const state = $state({
     query: '',
     status: undefined as CompanyDocumentStatus | undefined, // for filter
-    items: [] as CompanyDocument[],
+    // Library being listed: chosen in the library tree, or fixed by a locked view.
+    library: library as LibrarySelection,
+    items: [] as LibraryDocument[],
     nextCursor: null as string | null,
     loading: false,
     loadingMore: false,
     loaded: false,
-    error: null as 'load_failed' | null,
+    // project_unavailable: the project library answered 404 (gone, archived or no longer a member).
+    error: null as 'load_failed' | 'project_unavailable' | null,
     // Upload draft lives only in memory; it is never written to storage or the URL.
     uploadOpen: false,
     draftFile: null as File | null,
@@ -153,7 +162,7 @@ export function createCompanyDocumentsState({
   // Receipts from this workspace, re-added to an unfiltered first page if an older
   // list response arrives without them.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Lookup cache, not rendered state.
-  const acceptedDocuments = new Map<string, CompanyDocument>();
+  const acceptedDocuments = new Map<string, LibraryDocument>();
   // Newest status seen per document, from receipts, list pages or status polls.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Lookup cache, not rendered state.
   const knownStatuses = new Map<string, KnownStatus>();
@@ -171,9 +180,41 @@ export function createCompanyDocumentsState({
     return state.query.trim() !== '' || state.status !== undefined;
   }
 
+  /** True when the listed library includes company documents, so an upload receipt belongs in it. */
+  function showsCompanyLibrary(): boolean {
+    return state.library.type === 'company' || state.library.type === 'all';
+  }
+
+  /** Map a failed list request: 404 project_not_found means the project library is gone. */
+  function listError(error: unknown): 'load_failed' | 'project_unavailable' {
+    return error instanceof DocumentsApiError &&
+      error.status === 404 &&
+      error.code === 'project_not_found'
+      ? 'project_unavailable'
+      : 'load_failed';
+  }
+
+  /**
+   * Show another library: clear the list and load its first page.
+   *
+   * The selection only narrows what the server lists; the server checks access.
+   */
+  async function setLibrary(library: LibrarySelection) {
+    if (disposed) return;
+    const current = state.library;
+    const same =
+      current.type === library.type &&
+      (library.type !== 'project' ||
+        (current.type === 'project' && current.projectId === library.projectId));
+    if (same) return;
+    state.library = library;
+    resetList();
+    await reload();
+  }
+
   /** Add receipts that an older unfiltered list response does not contain yet. */
-  function withAcceptedDocuments(items: CompanyDocument[]): CompanyDocument[] {
-    if (isFiltered()) return items;
+  function withAcceptedDocuments(items: LibraryDocument[]): LibraryDocument[] {
+    if (isFiltered() || !showsCompanyLibrary()) return items;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Temporary lookup, not reactive state.
     const present = new Set(items.map((document) => document.document_id));
     const missing = [...acceptedDocuments.values()].filter(
@@ -237,7 +278,7 @@ export function createCompanyDocumentsState({
   }
 
   /** Use the newest known status for a list row, so an older page cannot regress it. */
-  function withKnownStatus(item: CompanyDocument): CompanyDocument {
+  function withKnownStatus(item: LibraryDocument): LibraryDocument {
     const known = knownStatuses.get(item.document_id);
     if (
       known &&
@@ -250,7 +291,7 @@ export function createCompanyDocumentsState({
   }
 
   /** Follow every pending or running row, including rows loaded after a page reload. */
-  function trackActive(items: CompanyDocument[]) {
+  function trackActive(items: LibraryDocument[]) {
     for (const item of items) {
       if (isTerminal(item.status)) tracked.delete(item.document_id);
       else track(item.document_id);
@@ -345,7 +386,8 @@ export function createCompanyDocumentsState({
     state.error = null;
     state.loadingMore = false;
     try {
-      const page = await listCompanyDocuments(
+      const page = await listLibraryDocuments(
+        state.library,
         { query: state.query, status: state.status },
         request.signal,
       );
@@ -362,7 +404,7 @@ export function createCompanyDocumentsState({
         onexpired();
         return;
       }
-      state.error = 'load_failed';
+      state.error = listError(error);
     } finally {
       if (!disposed && controller === request) {
         controller = null;
@@ -380,7 +422,8 @@ export function createCompanyDocumentsState({
     state.loadingMore = true;
     state.error = null;
     try {
-      const page = await listCompanyDocuments(
+      const page = await listLibraryDocuments(
+        state.library,
         { query: state.query, status: state.status, cursor: state.nextCursor },
         request.signal,
       );
@@ -402,7 +445,7 @@ export function createCompanyDocumentsState({
         onexpired();
         return;
       }
-      state.error = 'load_failed';
+      state.error = listError(error);
     } finally {
       if (!disposed && controller === request) {
         controller = null;
@@ -599,10 +642,16 @@ export function createCompanyDocumentsState({
     }
   }
 
-  /** Show the accepted document, drop the draft and close the dialog. */
-  function acceptReceipt(document: CompanyDocument) {
+  /**
+   * Show the accepted document, drop the draft and close the dialog.
+   *
+   * The receipt comes from the company upload route, so the document is in the company
+   * library. It is added to the list only when the listed library includes it.
+   */
+  function acceptReceipt(receipt: CompanyDocument) {
+    const document: LibraryDocument = { ...receipt, library: { type: 'company', project: null } };
     acceptedDocuments.set(document.document_id, document);
-    const hiddenByFilter = isFiltered();
+    const hiddenByFilter = isFiltered() || !showsCompanyLibrary();
     if (!hiddenByFilter) {
       const index = state.items.findIndex((item) => item.document_id === document.document_id);
       state.items =
@@ -656,6 +705,7 @@ export function createCompanyDocumentsState({
   return Object.assign(state, {
     reload,
     loadMore,
+    setLibrary,
     setQuery,
     setStatus,
     openUpload,

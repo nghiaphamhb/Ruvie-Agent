@@ -3,7 +3,7 @@ import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { loadState, json } from './state-loader.mjs';
 
-const mod = await loadState('../src/lib/features/documents/company-documents-state.svelte.ts');
+const mod = await loadState('../src/lib/features/documents/documents-state.svelte.ts');
 const row = (id = 'one', status = 'pending') => ({
   document_id: id,
   title: `Guide ${id}`,
@@ -14,11 +14,13 @@ const row = (id = 'one', status = 'pending') => ({
   uploaded_at: '2026-12-07T09:00:00Z',
   uploader: null,
   error_code: null,
+  // List rows carry their library (FE024-001); a receipt may too, the state sets it anyway.
+  library: { type: 'company', project: null },
 });
 
 function owner(t, onexpired = () => {}, onadminrequired) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
-  const state = mod.createCompanyDocumentsState({
+  const state = mod.createDocumentsState({
     csrfToken: 'upload-csrf',
     onexpired,
     onadminrequired,
@@ -587,3 +589,40 @@ for (const operation of ['upload', 'poll']) {
     assert.equal(calls, before);
   });
 }
+
+test('a company receipt is not added while a project library is listed', async (t) => {
+  const state = owner(t);
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (options?.method === 'POST') return receipt(options, row('new'));
+    return json({
+      items: [
+        {
+          ...row('p1'),
+          library: {
+            type: 'project',
+            project: {
+              id: 'project-1',
+              code: 'alpha',
+              name: 'Alpha',
+              archived: false,
+            },
+          },
+        },
+      ],
+      next_cursor: null,
+    });
+  });
+  await state.setLibrary({ type: 'project', projectId: 'project-1' });
+  await state.submitUpload();
+  await flush();
+  assert.deepEqual(
+    state.items.map((item) => item.document_id),
+    ['p1'],
+  );
+  assert.deepEqual(state.receiptNotice, { title: 'Guide new', hiddenByFilter: true });
+
+  // Back on the company library, the receipt shows with its company library.
+  await state.setLibrary({ type: 'company' });
+  const added = state.items.find((item) => item.document_id === 'new');
+  assert.deepEqual(added?.library, { type: 'company', project: null });
+});

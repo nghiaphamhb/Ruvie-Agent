@@ -1,4 +1,4 @@
-"""Verify BE022-004: GET /documents/company list contract."""
+"""Verify BE022-004: the company library list, now GET /documents?library=company (FE024-001)."""
 import base64
 from datetime import datetime, timedelta, timezone
 import json
@@ -12,7 +12,7 @@ import test_f005_007_e2e as fixtures
 from test_be022_001_company_document_scope import insert_document, insert_job
 from ruvie import main
 
-URL = "/documents/company"
+URL = "/documents"
 BASE = datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc)
 
 
@@ -50,7 +50,7 @@ class CompanyListApiTests(unittest.TestCase):
             db.commit()
 
     def get(self, **params):
-        return self.client.get(URL, params=params)
+        return self.client.get(URL, params={"library": "company", **params})
 
     def ids(self, response):
         self.assertEqual(response.status_code, 200, response.text)
@@ -72,10 +72,11 @@ class CompanyListApiTests(unittest.TestCase):
         self.assertIsNone(response.json()["next_cursor"])
         item = response.json()["items"][0]
         self.assertEqual(set(item), {"document_id", "title", "original_filename", "mime_type", "size_bytes",
-                                     "status", "uploaded_at", "uploader", "error_code"})
+                                     "status", "uploaded_at", "uploader", "error_code", "library"})
+        self.assertEqual(item["library"], {"type": "company", "project": None})
         self.assertEqual(item["uploader"], {"id": "alpha", "display_name": "Alpha"})
         self.assertEqual(datetime.fromisoformat(item["uploaded_at"]), BASE + timedelta(minutes=5))
-        for secret in ("blob", "file://", "project", "@example.test", "embedding"):
+        for secret in ("blob", "file://", "project-doc", "project-beta", "@example.test", "embedding"):
             self.assertNotIn(secret, response.text)
 
     def test_pages_cover_every_document_once(self):

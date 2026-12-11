@@ -184,16 +184,18 @@ class ContextPostgresTests(ContextSchemaTests, _PostgresHistoryFixture):
         from alembic import command
         from alembic.config import Config
         from sqlalchemy import inspect
-        from ruvie.models.chat import ChatConversation
         self.db.close()
         with patch.dict(os.environ, {'DATABASE_URL': self.url}):
             command.downgrade(Config('backend/alembic.ini'), '0016_chat_history')
         tables = inspect(self.engine).get_table_names()
         self.assertIn('chat_conversations', tables)
         self.assertNotIn('chat_context_checkpoints', tables)
+        from sqlalchemy import text
         from sqlalchemy.orm import Session
+        # Raw SQL: the current ChatConversation model has columns (project_id, 0022)
+        # that the downgraded 0016 schema does not have yet.
         with Session(self.engine) as db:
-            self.assertIsNotNone(db.get(ChatConversation, 'chat'))
+            self.assertEqual(db.scalar(text("SELECT id FROM chat_conversations WHERE id = 'chat'")), 'chat')
         with patch.dict(os.environ, {'DATABASE_URL': self.url}):
             command.upgrade(Config('backend/alembic.ini'), 'head')
         self.assertIn('chat_context_checkpoints', inspect(self.engine).get_table_names())
@@ -388,8 +390,11 @@ class ContextRevalidationTests(_ContextRuntimeFixture):
         from ruvie.models.chat import ChatAttemptSource, ChatAttemptContextSource
         from ruvie.services.chat.conversations import ConversationService
         from sqlalchemy import select
+        from ruvie.models.chat import ChatConversation
         ChatTests._seed_documents(self)
         self.db.add(Membership(id='source-membership',project_id='project-alpha',user_id='owner'))
+        # BE024-010: the cited document must be in the conversation's scope to be reused.
+        self.db.get(ChatConversation,'chat').project_id='project-alpha'
         self.complete_prior()
         self.db.add(ChatAttemptSource(attempt_id='attempt',ordinal=1,document_id='document-alpha',chunk_id='chunk-alpha',citation={}))
         self.db.commit()
@@ -540,8 +545,11 @@ class InFlightAccessTests(_LongContextFixture):
         from ruvie.services.chat.conversations import ConversationService
         from unittest.mock import patch
         from sqlalchemy import select
+        from ruvie.models.chat import ChatConversation
         ChatTests._seed_documents(self)
         self.db.add(Membership(id='inflight-membership',project_id='project-alpha',user_id='owner'))
+        # BE024-010: the source starts in the conversation's scope, then access is revoked in flight.
+        self.db.get(ChatConversation,'chat').project_id='project-alpha'
         if summary: self.seed_long_chat()
         else: self.complete_prior()
         self.db.add(ChatAttemptSource(attempt_id='attempt',ordinal=1,document_id='document-alpha',chunk_id='chunk-alpha',citation={}))

@@ -77,10 +77,22 @@ class AccountsEndToEndTests(unittest.TestCase):
                 self.assertEqual(login.status_code, 200, login.text)
                 self.assertEqual(login.json()["user"]["system_role"], role)
                 headers = {"Origin": fixtures.ORIGIN, "X-CSRF-Token": login.json()["csrf_token"]}
-                self.assertEqual(recipient.get("/projects").json(), {"items": []})
+                # A new account has no membership; an administrator still sees every project.
+                visible = [item["code"] for item in recipient.get("/projects").json()["items"]]
+                self.assertEqual(visible, ["alpha", "beta"] if role == "admin" else [])
                 retrieved = recipient.post("/documents/retrieve", headers=headers, json={"query": PRIVATE_TEXT})
                 self.assertEqual(retrieved.status_code, 200, retrieved.text)
-                answer = recipient.post("/chat", headers=headers, json={"request_id": str(uuid4()), "message": PRIVATE_TEXT})
+                body = {"request_id": str(uuid4()), "message": PRIVATE_TEXT}
+                if role == "admin":
+                    # BE024-010: project documents need a conversation of that project; an
+                    # administrator may chat there without membership. A user keeps a general chat.
+                    from ruvie.models.chat import ChatConversation
+                    body["conversation_id"] = str(uuid4())
+                    with self.factory() as db:
+                        db.add(ChatConversation(id=body["conversation_id"], owner_user_id=summary["id"],
+                                                title="Chat", project_id="project-alpha"))
+                        db.commit()
+                answer = recipient.post("/chat", headers=headers, json=body)
                 self.assertEqual(answer.status_code, 200, answer.text)
                 self.assertIn("event: completed", answer.text)
                 self.assertEqual(self.document in retrieved.text + answer.text, role == "admin")

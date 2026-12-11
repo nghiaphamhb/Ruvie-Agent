@@ -5,7 +5,7 @@ import re
 
 from sqlalchemy import Select, func, select
 
-from ruvie.models import Document, IngestionJob, IngestionJobState, User
+from ruvie.models import Document, IngestionJob, IngestionJobState, Project, User
 
 _SAFE_ERROR_CODE = re.compile(r"^[a-z0-9_]{1,64}$")
 
@@ -59,6 +59,37 @@ def document_rows() -> Select:
 def company_document_rows() -> Select:
     """Select company-library documents only; see ``document_rows``."""
     return document_rows().where(Document.scope == "company")
+
+
+@dataclass(frozen=True)
+class LibraryProjectView:
+    """Project a library document belongs to; shown only with a document the user may read."""
+    id: str
+    code: str
+    name: str
+    archived: bool
+
+
+@dataclass(frozen=True)
+class LibraryDocumentView:
+    """One document of any library: the public document fields plus its library."""
+    document: CompanyDocumentView
+    library_type: str
+    project: LibraryProjectView | None
+
+
+def library_document_rows() -> Select:
+    """Select documents of any scope with job, uploader and project; see ``document_rows``."""
+    return document_rows().add_columns(Project).outerjoin(Project, Project.id == Document.project_id)
+
+
+def library_document_view(row) -> LibraryDocumentView:
+    """Build the library view from one ``library_document_rows`` result row."""
+    document, job, uploader, project = row
+    project_view = None
+    if project is not None:
+        project_view = LibraryProjectView(project.id, project.code, project.name, project.archived_at is not None)
+    return LibraryDocumentView(company_document_view((document, job, uploader)), document.scope, project_view)
 
 
 def company_document_view(row) -> CompanyDocumentView:

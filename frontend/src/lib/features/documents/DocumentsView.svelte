@@ -1,22 +1,97 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { i18n } from '../../i18n/index.ts';
+  import ColumnFilterMenu from '../../shared/ColumnFilterMenu.svelte';
   import Icon from '../../shared/Icon.svelte';
-  import CompanyDocumentsTable from './CompanyDocumentsTable.svelte';
+  import type { ProjectSummary } from '../projects/projects-api.ts';
   import CompanyDocumentUploadDialog from './CompanyDocumentUploadDialog.svelte';
-  import { isCompanyDocumentStatus } from './company-documents-api.ts';
-  import type { createCompanyDocumentsState } from './company-documents-state.svelte.ts';
+  import DocumentsTable from './DocumentsTable.svelte';
+  import LibraryTree from './LibraryTree.svelte';
+  import { isCompanyDocumentStatus, type LibrarySelection } from './documents-api.ts';
+  import type { createDocumentsState } from './documents-state.svelte.ts';
 
+  /**
+   * The document library: a library tree beside one shared table.
+   *
+   * `projects` comes from the Projects owner; this view never asks for projects itself.
+   * With `lockedLibrary` (the project page) the tree and the Library filter are hidden
+   * and the library cannot change; the caller gives an owner created for that library.
+   */
   let {
     documents,
     canAdmin = false,
-  }: { documents: ReturnType<typeof createCompanyDocumentsState>; canAdmin?: boolean } = $props();
+    projects = [],
+    projectsLoading = false,
+    projectsError = false,
+    onretryprojects,
+    onprojectsstale = () => {},
+    lockedLibrary,
+  }: {
+    documents: ReturnType<typeof createDocumentsState>;
+    canAdmin?: boolean;
+    projects?: ProjectSummary[];
+    projectsLoading?: boolean;
+    projectsError?: boolean;
+    onretryprojects?: () => void;
+    /** Called when a project library answered 404, so the Projects owner can reload. */
+    onprojectsstale?: () => void;
+    lockedLibrary?: LibrarySelection;
+  } = $props();
+
+  const library = $derived(lockedLibrary ?? documents.library);
 
   // WorkspacePage drops the draft when the role is lost, even while this view is not shown.
   // After a 403 admin_required the owner locks upload until the role is confirmed again.
-  const canUpload = $derived(canAdmin && !documents.uploadLocked);
+  // Upload goes to the company library only (project upload arrives with F025), so it is
+  // offered where company documents are listed.
+  const canUpload = $derived(
+    canAdmin && !documents.uploadLocked && library.type !== 'project' && !lockedLibrary,
+  );
 
   const filtered = $derived(documents.query.trim().length > 0 || documents.status !== undefined);
+
+  // The Library column holds the library filter, so it stays while the library can change.
+  // A locked library (the project page) has one library and no column.
+  const showLibraryColumn = $derived(!lockedLibrary);
+
+  // Keep the table header when a header filter hides every row, so it can be changed back.
+  const headerFilterActive = $derived(
+    documents.status !== undefined || (!lockedLibrary && library.type !== 'all'),
+  );
+
+  const libraryOptions = $derived([
+    { value: 'all', label: $i18n.t('documents.libraries.all') },
+    { value: 'company', label: $i18n.t('documents.libraries.company') },
+    ...projects.map((project) => ({
+      value: `project:${project.id}`,
+      label: project.archived
+        ? $i18n.t('documents.libraries.archivedProject', { name: project.name })
+        : project.name,
+    })),
+  ]);
+
+  const statusOptions = $derived([
+    { value: '', label: $i18n.t('documents.allStatuses') },
+    ...(['pending', 'running', 'ready', 'failed'] as const).map((status) => ({
+      value: status,
+      label: $i18n.t(`upload.status.${status}`),
+    })),
+  ]);
+
+  // Shown after a project library disappeared (archived, removed from it, or purged).
+  let libraryUnavailable = $state(false);
+
+  const libraryName = $derived.by(() => {
+    if (library.type === 'all') return $i18n.t('documents.libraries.all');
+    if (library.type === 'company') return $i18n.t('documents.libraries.company');
+    const projectId = library.projectId;
+    return projects.find((project) => project.id === projectId)?.name ?? '';
+  });
+
+  // The filter value encodes the same selection as the tree, so both always agree.
+  const libraryFilterValue = $derived(
+    library.type === 'project' ? `project:${library.projectId}` : library.type,
+  );
 
   onMount(() => {
     if (!documents.loaded && !documents.loading) {
@@ -24,13 +99,39 @@
     }
   });
 
-  function changeStatus(event: Event) {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  $effect(() => {
+    if (documents.error !== 'project_unavailable' || lockedLibrary) return;
+    // The server no longer lets this user open the project: go back to every library.
+    libraryUnavailable = true;
+    void documents.setLibrary({ type: 'all' });
+    onprojectsstale();
+  });
+
+  function selectLibrary(selection: LibrarySelection) {
+    if (lockedLibrary) return;
+    libraryUnavailable = false;
+    void documents.setLibrary(selection);
+  }
+
+  /** Apply a Library header choice: `all`, `company` or `project:<id>`. */
+  function changeLibrary(value: string) {
+    if (value === 'all' || value === 'company') selectLibrary({ type: value });
+    else if (value.startsWith('project:')) {
+      const projectId = value.slice('project:'.length);
+      if (projects.some((project) => project.id === projectId)) {
+        selectLibrary({ type: 'project', projectId });
+      }
+    }
+  }
+
+  /** Apply a Status header choice; an empty value clears the status filter. */
+  function changeStatus(value: string) {
     if (value === '' || isCompanyDocumentStatus(value)) {
       void documents.setStatus(value === '' ? undefined : value);
     }
   }
 
+  /** Clear search and status; the chosen library stays. */
   function clearFilters() {
     documents.setQuery('');
     void documents.setStatus(undefined);
@@ -39,127 +140,175 @@
   /** Clear the filters that hide the accepted document, then hide the receipt notice. */
   function showReceiptDocument() {
     clearFilters();
+    if (library.type === 'project') selectLibrary({ type: 'company' });
     documents.dismissReceipt();
   }
 </script>
 
-<section aria-labelledby="documents-heading">
-  <header>
-    <div class="heading">
-      <h1 id="documents-heading" data-view-heading tabindex="-1">
-        {$i18n.t('documents.tableCaption')}
-      </h1>
-      <p class="scope-note">{$i18n.t('documents.scopeNote')}</p>
-    </div>
-    <div class="actions">
-      <button
-        type="button"
-        class="icon-button"
-        aria-label={$i18n.t('common.reload')}
-        title={$i18n.t('common.reload')}
-        disabled={documents.loading || documents.loadingMore}
-        onclick={() => void documents.reload()}
-      >
-        <Icon name="retry" />
-      </button>
-      {#if canUpload}
-        <button type="button" class="primary" onclick={() => documents.openUpload()}>
-          <Icon name="plus" size={18} />
-          {$i18n.t('documents.addDocument')}
-        </button>
-      {/if}
-    </div>
-  </header>
-  <div class="toolbar">
-    <label class="search">
-      <span class="sr-only">{$i18n.t('documents.searchLabel')}</span>
-      <Icon name="search" size={18} />
-      <input
-        type="search"
-        placeholder={$i18n.t('documents.searchLabel')}
-        value={documents.query}
-        oninput={(event) => documents.setQuery(event.currentTarget.value)}
+<div class="documents-layout" class:locked={lockedLibrary !== undefined}>
+  {#if !lockedLibrary}
+    <aside class="tree">
+      <LibraryTree
+        {projects}
+        selection={library}
+        onselect={selectLibrary}
+        {projectsLoading}
+        {projectsError}
+        {onretryprojects}
       />
-    </label>
-    <label>
-      <span class="sr-only">{$i18n.t('documents.columns.status')}</span>
-      <select value={documents.status ?? ''} onchange={changeStatus}>
-        <option value="">{$i18n.t('documents.allStatuses')}</option>
-        <option value="pending">{$i18n.t('upload.status.pending')}</option>
-        <option value="running">{$i18n.t('upload.status.running')}</option>
-        <option value="ready">{$i18n.t('upload.status.ready')}</option>
-        <option value="failed">{$i18n.t('upload.status.failed')}</option>
-      </select>
-    </label>
-    {#if filtered}
-      <button type="button" class="text-button" onclick={clearFilters}>
-        <Icon name="close" size={16} />
-        {$i18n.t('documents.clearFilters')}
-      </button>
-    {/if}
-  </div>
-  {#if canAdmin && documents.uploadLocked}
-    <div class="notice" role="status">
-      <p>{$i18n.t('documents.upload.accessCheck')}</p>
-    </div>
+    </aside>
   {/if}
-  {#if documents.receiptNotice}
-    <div class="notice" role="status">
-      <p>
-        {$i18n.t('documents.receipt.accepted', { title: documents.receiptNotice.title })}
-        {#if documents.receiptNotice.hiddenByFilter}
-          {$i18n.t('documents.receipt.hiddenByFilter')}
+  <section aria-labelledby="documents-heading">
+    <header>
+      <div class="heading">
+        {#if lockedLibrary}
+          <!-- Inside the project page, whose own h1 receives the view focus. -->
+          <h2 id="documents-heading">{$i18n.t('documents.tableCaption')}</h2>
+        {:else}
+          <h1 id="documents-heading" data-view-heading tabindex="-1">
+            {$i18n.t('documents.tableCaption')}
+          </h1>
         {/if}
-      </p>
-      {#if documents.receiptNotice.hiddenByFilter}
-        <button type="button" class="text-button" onclick={showReceiptDocument}>
+        {#if !lockedLibrary && libraryName}
+          <p class="current-library">{libraryName}</p>
+        {/if}
+        <p class="scope-note">{$i18n.t('documents.scopeNote')}</p>
+      </div>
+      <div class="actions">
+        <button
+          type="button"
+          class="icon-button"
+          aria-label={$i18n.t('common.reload')}
+          title={$i18n.t('common.reload')}
+          disabled={documents.loading || documents.loadingMore}
+          onclick={() => void documents.reload()}
+        >
+          <Icon name="retry" />
+        </button>
+        {#if canUpload}
+          <button type="button" class="primary" onclick={() => documents.openUpload()}>
+            <Icon name="plus" size={18} />
+            {$i18n.t('documents.addDocument')}
+          </button>
+        {/if}
+      </div>
+    </header>
+    <div class="toolbar">
+      <label class="search">
+        <span class="sr-only">{$i18n.t('documents.searchLabel')}</span>
+        <Icon name="search" size={18} />
+        <input
+          type="search"
+          placeholder={$i18n.t('documents.searchLabel')}
+          value={documents.query}
+          oninput={(event) => documents.setQuery(event.currentTarget.value)}
+        />
+      </label>
+      {#if filtered}
+        <button type="button" class="text-button" onclick={clearFilters}>
+          <Icon name="close" size={16} />
           {$i18n.t('documents.clearFilters')}
         </button>
       {/if}
-      <button
-        type="button"
-        class="icon-button text-button"
-        aria-label={$i18n.t('notifications.close')}
-        title={$i18n.t('notifications.close')}
-        onclick={() => documents.dismissReceipt()}
-      >
-        <Icon name="close" size={16} />
-      </button>
     </div>
-  {/if}
-  {#if documents.processingTimedOut}
-    <div class="notice" role="status">
-      <p>{$i18n.t('documents.processing.timedOut')}</p>
-      <button type="button" class="text-button" onclick={() => documents.refreshStatuses()}>
-        <Icon name="retry" size={16} />
-        {$i18n.t('documents.processing.refresh')}
-      </button>
-    </div>
-  {/if}
-  <CompanyDocumentsTable
-    items={documents.items}
-    loaded={documents.loaded}
-    loading={documents.loading}
-    loadingMore={documents.loadingMore}
-    error={documents.error}
-    {filtered}
-    hasMore={documents.nextCursor !== null}
-    onretry={() => void documents.reload()}
-    onloadmore={() => void documents.loadMore()}
-    emptyAction={canUpload ? adminEmptyAction : undefined}
-  />
-  {#if canUpload}
-    <CompanyDocumentUploadDialog {documents} />
-  {/if}
-  <!-- Always mounted, so screen readers notice when the text changes. -->
-  <p class="sr-only" role="status">
-    {#if documents.statusAnnouncement}
-      {$i18n.t(`documents.processing.${documents.statusAnnouncement.status}`, {
-        title: documents.statusAnnouncement.title,
-      })}
+    {#if libraryUnavailable}
+      <div class="notice" role="status">
+        <p>{$i18n.t('documents.libraries.unavailable')}</p>
+        <button
+          type="button"
+          class="icon-button text-button"
+          aria-label={$i18n.t('notifications.close')}
+          title={$i18n.t('notifications.close')}
+          onclick={() => (libraryUnavailable = false)}
+        >
+          <Icon name="close" size={16} />
+        </button>
+      </div>
     {/if}
-  </p>
-</section>
+    {#if canAdmin && documents.uploadLocked}
+      <div class="notice" role="status">
+        <p>{$i18n.t('documents.upload.accessCheck')}</p>
+      </div>
+    {/if}
+    {#if documents.receiptNotice}
+      <div class="notice" role="status">
+        <p>
+          {$i18n.t('documents.receipt.accepted', { title: documents.receiptNotice.title })}
+          {#if documents.receiptNotice.hiddenByFilter}
+            {$i18n.t('documents.receipt.hiddenByFilter')}
+          {/if}
+        </p>
+        {#if documents.receiptNotice.hiddenByFilter}
+          <button type="button" class="text-button" onclick={showReceiptDocument}>
+            {$i18n.t('documents.clearFilters')}
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="icon-button text-button"
+          aria-label={$i18n.t('notifications.close')}
+          title={$i18n.t('notifications.close')}
+          onclick={() => documents.dismissReceipt()}
+        >
+          <Icon name="close" size={16} />
+        </button>
+      </div>
+    {/if}
+    {#if documents.processingTimedOut}
+      <div class="notice" role="status">
+        <p>{$i18n.t('documents.processing.timedOut')}</p>
+        <button type="button" class="text-button" onclick={() => documents.refreshStatuses()}>
+          <Icon name="retry" size={16} />
+          {$i18n.t('documents.processing.refresh')}
+        </button>
+      </div>
+    {/if}
+    {#snippet libraryHeader()}
+      <ColumnFilterMenu
+        label={$i18n.t('documents.columns.library')}
+        value={libraryFilterValue}
+        defaultValue="all"
+        options={libraryOptions}
+        onchange={changeLibrary}
+      />
+    {/snippet}
+    {#snippet statusHeader()}
+      <ColumnFilterMenu
+        label={$i18n.t('documents.columns.status')}
+        value={documents.status ?? ''}
+        options={statusOptions}
+        onchange={changeStatus}
+      />
+    {/snippet}
+    <DocumentsTable
+      items={documents.items}
+      showLibrary={showLibraryColumn}
+      loaded={documents.loaded}
+      loading={documents.loading}
+      loadingMore={documents.loadingMore}
+      error={documents.error}
+      {filtered}
+      hasMore={documents.nextCursor !== null}
+      onretry={() => void documents.reload()}
+      onloadmore={() => void documents.loadMore()}
+      emptyAction={canUpload ? adminEmptyAction : undefined}
+      keepHeader={headerFilterActive}
+      {libraryHeader}
+      {statusHeader}
+    />
+    {#if canUpload}
+      <CompanyDocumentUploadDialog {documents} />
+    {/if}
+    <!-- Always mounted, so screen readers notice when the text changes. -->
+    <p class="sr-only" role="status">
+      {#if documents.statusAnnouncement}
+        {$i18n.t(`documents.processing.${documents.statusAnnouncement.status}`, {
+          title: documents.statusAnnouncement.title,
+        })}
+      {/if}
+    </p>
+  </section>
+</div>
 
 {#snippet adminEmptyAction()}
   <p class="empty-hint">{$i18n.t('documents.emptyAdminHint')}</p>
@@ -170,13 +319,38 @@
 {/snippet}
 
 <style>
-  section {
+  .documents-layout {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 1rem;
     width: 100%;
-    max-width: 1200px;
-    min-width: 0;
+    max-width: 1440px;
     box-sizing: border-box;
     margin-inline: auto;
     padding: 24px;
+  }
+  /* Embedded with one fixed library: no tree column. */
+  .documents-layout.locked {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 1200px;
+  }
+  .tree {
+    position: sticky;
+    top: 24px;
+    align-self: start;
+    min-width: 0;
+  }
+  section {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  .current-library {
+    margin: 0;
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
   }
   header {
     display: flex;
@@ -189,7 +363,8 @@
     gap: 0.25rem;
     min-width: 0;
   }
-  h1 {
+  h1,
+  h2 {
     margin: 0;
     color: var(--ink);
     font-size: 22px;
@@ -228,13 +403,12 @@
     pointer-events: none;
   }
   input,
-  select,
   button {
     min-height: 44px;
     box-sizing: border-box;
     padding: 0 0.75rem;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     background: var(--surface);
     color: var(--ink);
     font: inherit;
@@ -244,9 +418,6 @@
     width: 100%;
     padding-left: 2.5rem;
     background: var(--paper);
-  }
-  select {
-    min-width: 11rem;
   }
   button {
     display: inline-flex;
@@ -280,7 +451,6 @@
     color: var(--ink);
   }
   input:focus-visible,
-  select:focus-visible,
   button:focus-visible {
     outline: 2px solid var(--focus-color);
     outline-offset: 2px;

@@ -57,7 +57,9 @@ export async function runLayoutChecks(browser, origin) {
           csrf_token: 'csrf',
         });
       if (api === '/projects')
-        return json({ items: [{ id: 'p', code: 'P', name: 'Long project name '.repeat(8) }] });
+        return json({
+          items: [{ id: 'p', code: 'P', name: 'Long project name '.repeat(8), archived: false }],
+        });
       if (api === '/llm/connection')
         return json({
           source: 'server',

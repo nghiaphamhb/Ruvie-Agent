@@ -1,6 +1,19 @@
 <script lang="ts">
   import { i18n, languages, setLocale } from '../i18n/index.ts';
   let { id }: { id: string } = $props();
+
+  // Set when the chosen language's catalog could not be fetched; cleared by the next choice.
+  let failed = $state(false);
+
+  /** Apply a choice; on failure keep the current language and show it again in the select. */
+  async function choose(event: Event & { currentTarget: HTMLSelectElement }) {
+    const select = event.currentTarget;
+    failed = false;
+    if (!(await setLocale(select.value))) {
+      failed = true;
+      select.value = $i18n.locale;
+    }
+  }
 </script>
 
 <div class="language-selector">
@@ -22,12 +35,20 @@
       d="M9 4V3a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-1v3l-3-3h-3M6 8H3a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1v3l3-3h6a1 1 0 0 0 1-1v-2M5 17l3-7 3 7M6 15h4M12 6h7M15.5 4v2M13 6c.5 2 2 4 5 5M18 6c-.5 2-2 4-5 5"
     />
   </svg>
-  <select {id} value={$i18n.locale} onchange={(event) => void setLocale(event.currentTarget.value)}>
+  <select
+    {id}
+    value={$i18n.locale}
+    aria-describedby={failed ? `${id}-error` : undefined}
+    onchange={(event) => void choose(event)}
+  >
     {#each languages as language (language.code)}
       <option value={language.code}>{language.title}</option>
     {/each}
   </select>
 </div>
+{#if failed}
+  <p class="language-error" id={`${id}-error`} role="alert">{$i18n.t('language.loadFailed')}</p>
+{/if}
 
 <style>
   :global(.workspace-shell) .language-selector {
@@ -69,7 +90,7 @@
   select {
     appearance: none;
     padding: 8px 14px 8px 42px;
-    border-radius: 8px;
+    border-radius: 4px;
     background: var(--language-bg, rgba(0, 52, 101, 0.35));
     color: var(--language-ink, white);
     border-color: var(--language-border, rgba(255, 255, 255, 0.18));
@@ -81,6 +102,11 @@
   select option {
     background: var(--language-bg, white);
     color: var(--language-ink, #073b65);
+  }
+  .language-error {
+    margin: 6px 0 0;
+    color: var(--error, #ffd0cc);
+    font-size: 13px;
   }
   .language-icon {
     position: absolute;
@@ -109,7 +135,7 @@
       margin-top: 8px;
       padding: 6px;
       border: 1px solid var(--language-border, rgba(255, 255, 255, 0.2));
-      border-radius: 16px;
+      border-radius: 4px;
       background: var(--language-bg, #074675);
       color: var(--language-ink, white);
       box-shadow: 0 12px 32px rgba(0, 22, 48, 0.28);
@@ -121,7 +147,7 @@
       gap: 8px;
       min-height: 40px;
       padding: 8px 10px;
-      border-radius: 10px;
+      border-radius: 4px;
       background: transparent;
       color: var(--language-ink, white);
       cursor: pointer;

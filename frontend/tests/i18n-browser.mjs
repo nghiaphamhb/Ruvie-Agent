@@ -111,7 +111,7 @@ async function fixture(browser, origin, options = {}) {
       return route.fulfill({ status: 204 });
     }
     if (api === '/projects')
-      return json({ items: [{ id: 'p', code: 'P', name: 'Original project' }] });
+      return json({ items: [{ id: 'p', code: 'P', name: 'Original project', archived: false }] });
     if (api === '/models') return json(models);
     if (api === '/admin/llm/connection' && request.method() === 'GET')
       return json({

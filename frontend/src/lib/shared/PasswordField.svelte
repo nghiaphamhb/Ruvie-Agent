@@ -88,7 +88,7 @@
     width: 44px;
     height: 44px;
     border: 0;
-    border-radius: 5px;
+    border-radius: 8px;
     background: transparent;
     display: grid;
     place-items: center;

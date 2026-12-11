@@ -6,9 +6,9 @@ import json
 from datetime import datetime, timezone
 from sqlalchemy import select, update, func, or_, and_
 from sqlalchemy.orm import Session
-from ruvie.models import Document, DocumentChunk
+from ruvie.models import Document, DocumentChunk, Project
 from ruvie.models.chat import ChatConversation, ChatTurn, ChatGenerationAttempt, ChatAttemptSource, ChatAttemptContextSource
-from ruvie.services.documents.access import DocumentAccessService
+from ruvie.services.documents.access import DocumentAccessService, ProjectReadAccess, open_project_condition
 from ruvie.services.documents.citation import public_citation
 
 
@@ -41,9 +41,52 @@ class ConversationService:
         self.db = session
 
     @staticmethod
-    def metadata(chat: ChatConversation) -> dict:
+    def metadata(chat: ChatConversation, project: dict | None = None) -> dict:
+        """Serialize public conversation metadata; ``project`` comes from ``_projects``."""
         return dict(id=chat.id, title=chat.title, version=chat.version,
-                    created_at=chat.created_at.isoformat(), updated_at=chat.updated_at.isoformat())
+                    created_at=chat.created_at.isoformat(), updated_at=chat.updated_at.isoformat(),
+                    project=project)
+
+    def _projects(self, owner: str, chats: list[ChatConversation]) -> dict[str, dict]:
+        """Load the public project of each conversation with one query.
+
+        Only projects the owner may still open are returned, so a removed member or a
+        member of an archived project gets ``project: null``; an administrator sees
+        ``archived: true``.
+
+        Returns:
+            Project ID mapped to ``{id, name, archived}``.
+        """
+        ids = {chat.project_id for chat in chats if chat.project_id is not None}
+        if not ids:
+            return {}
+        rows = self.db.execute(select(Project.id, Project.name, Project.archived_at).where(
+            Project.id.in_(ids), ProjectReadAccess.readable_project_predicate(owner)))
+        return {id_: dict(id=id_, name=name, archived=archived_at is not None) for id_, name, archived_at in rows}
+
+    def _metadata_page(self, owner: str, chats: list[ChatConversation]) -> list[dict]:
+        """Serialize conversations with their readable project, if any."""
+        projects = self._projects(owner, chats)
+        return [self.metadata(chat, projects.get(chat.project_id)) for chat in chats]
+
+    def require_project_for_new_chat(self, owner: str, project_id: str) -> None:
+        """Check that the owner may start a new conversation in this project.
+
+        The client's ``project_id`` only names the target. The owner must be able to
+        open the project (active member of an open project, or active administrator)
+        and the project must be open.
+
+        Raises:
+            ConversationError: 404 ``project_not_found`` when the project does not
+                exist or is not readable (same code, so nothing leaks); 409
+                ``project_archived`` when an administrator names an archived project.
+        """
+        archived_at = self.db.execute(select(Project.archived_at).where(
+            Project.id == project_id, ProjectReadAccess.readable_project_predicate(owner))).first()
+        if archived_at is None:
+            raise ConversationError(404, 'project_not_found')
+        if archived_at[0] is not None:
+            raise ConversationError(409, 'project_archived')
 
     def owned(self, owner: str, conversation_id: str, *, lock=False) -> ChatConversation:
         statement = select(ChatConversation).where(ChatConversation.id == conversation_id,
@@ -65,11 +108,17 @@ class ConversationService:
             ChatGenerationAttempt.lease_expires_at <= now,
         ).values(state='interrupted', finished_at=now, error_code='generation_interrupted'))
 
-    def list(self, owner: str, *, limit=30, cursor=None) -> dict:
-        """Return metadata only, ordered by activity and ID with an owner-filtered cursor."""
+    def list(self, owner: str, *, limit=30, cursor=None, project_id: str | None = None) -> dict:
+        """Return metadata only, ordered by activity and ID with an owner-filtered cursor.
+
+        ``project_id`` only narrows the owner's own conversations; it needs no project
+        access because nothing outside the owner's history is returned.
+        """
         if not 1 <= limit <= 100:
             raise ConversationError(422, 'invalid_limit')
         statement = select(ChatConversation).where(ChatConversation.owner_user_id == owner)
+        if project_id is not None:
+            statement = statement.where(ChatConversation.project_id == project_id)
         if cursor:
             try:
                 stamp, identity = decode_cursor(cursor)
@@ -81,7 +130,7 @@ class ConversationService:
             statement = statement.where(or_(ChatConversation.updated_at < stamp, and_(ChatConversation.updated_at == stamp, ChatConversation.id < identity)))
         rows = list(self.db.scalars(statement.order_by(ChatConversation.updated_at.desc(), ChatConversation.id.desc()).limit(limit + 1)))
         page = rows[:limit]
-        return dict(items=[self.metadata(chat) for chat in page],
+        return dict(items=self._metadata_page(owner, page),
                     next_cursor=encode_cursor([page[-1].updated_at.replace(tzinfo=timezone.utc).isoformat(), page[-1].id]) if len(rows) > limit else None)
 
     def detail(self, owner: str, conversation_id: str, *, limit=50, before=None) -> dict:
@@ -139,16 +188,52 @@ class ConversationService:
                 content_unavailable=unavailable, error_code=attempt.error_code if attempt else None,
                 started_at=attempt.started_at.isoformat() if attempt else None,
                 finished_at=attempt.finished_at.isoformat() if attempt and attempt.finished_at else None))
-        result = dict(conversation=self.metadata(chat), turns=turns,
+        result = dict(conversation=self._metadata_page(owner, [chat])[0], turns=turns,
                       next_cursor=encode_cursor([chat.id, page[0].ordinal]) if len(rows) > limit else None)
         self.db.commit()
         return result
 
-    def verified_context_sources(self, owner: str, sources: set[tuple[str, str]]) -> set:
-        """Return the (document, chunk) sources that still exist and are readable by the owner."""
+    def require_chat_access(self, owner: str, conversation_id: str) -> str | None:
+        """Check, for one new turn, that this conversation may still be used for chat.
+
+        A general conversation always may. A project conversation may only while the
+        project is open and the owner is an active member or an active administrator;
+        both are read from the database for every turn. A turn already running is not
+        stopped by a later change: retrieval still applies the read rules in SQL.
+
+        Returns:
+            The conversation's project ID, or None for a general conversation.
+
+        Raises:
+            ConversationError: 404 ``conversation_not_found``; 403
+                ``project_access_required`` (removed member, archived project).
+        """
+        chat = self.owned(owner, conversation_id)
+        if chat.project_id is None:
+            return None
+        allowed = self.db.scalar(select(Project.id).where(
+            Project.id == chat.project_id,
+            ProjectReadAccess.readable_project_predicate(owner),
+            open_project_condition(),
+        ))
+        if allowed is None:
+            raise ConversationError(403, 'project_access_required')
+        return chat.project_id
+
+    def verified_context_sources(self, owner: str, sources: set[tuple[str, str]],
+                                 conversation_id: str) -> set:
+        """Return the (document, chunk) sources that still exist and may still be used in chat.
+
+        Earlier answers go back into the prompt, so this uses the chat rules narrowed
+        to the conversation's libraries: a source from an archived project, or from a
+        project other than the conversation's, is dropped, even for an administrator.
+        The project is read from the stored conversation, never taken from a caller.
+        """
         if not sources:
             return set()
-        readable = DocumentAccessService.readable_documents_statement(self.db, owner).with_only_columns(Document.id)
+        project_id = self.owned(owner, conversation_id).project_id
+        readable = DocumentAccessService.conversation_documents_statement(
+            self.db, owner, project_id).with_only_columns(Document.id)
         return set(self.db.execute(select(DocumentChunk.document_id, DocumentChunk.id).where(
             DocumentChunk.id.in_([source[1] for source in sources]),
             DocumentChunk.document_id.in_(readable))).all()) & sources
@@ -195,7 +280,7 @@ class ConversationService:
                     by_attempt.setdefault(source.attempt_id, set()).add(
                         (source.document_id, source.chunk_id))
             all_sources = set().union(*by_attempt.values()) if by_attempt else set()
-            verified = self.verified_context_sources(owner, all_sources)
+            verified = self.verified_context_sources(owner, all_sources, conversation_id)
             for row in rows:
                 sources = by_attempt.get(row.attempt_id, set())
                 denied = not sources.issubset(verified)
@@ -241,7 +326,7 @@ class ConversationService:
         from ruvie.services.chat.context import HistoryPair, ContextError
         self.owned(owner, conversation_id)
         sources = set(map(tuple, entry['sources']))
-        if self.verified_context_sources(owner, sources) != sources:
+        if self.verified_context_sources(owner, sources, conversation_id) != sources:
             raise ContextError('snapshot_changed')
         row = self.db.execute(select(ChatTurn.question, ChatGenerationAttempt.answer).join(
             ChatGenerationAttempt, ChatGenerationAttempt.turn_id == ChatTurn.id).where(
@@ -277,7 +362,7 @@ class ConversationService:
             sources = {(s.document_id, s.chunk_id) for s in self.db.scalars(
                 select(ChatContextCheckpointSource).where(ChatContextCheckpointSource.checkpoint_id == checkpoint.id))}
             expected = {tuple(source) for e in covered if not e['skipped'] for source in e['sources']}
-            if sources != expected or self.verified_context_sources(owner, sources) != sources:
+            if sources != expected or self.verified_context_sources(owner, sources, conversation_id) != sources:
                 continue
             return dict(id=checkpoint.id, through_ordinal=checkpoint.through_ordinal,
                 summary=checkpoint.summary, sources=sources)
@@ -298,7 +383,8 @@ class ConversationService:
         current = self.context_snapshot(owner, accepted['conversation_id'], prefix[-1]['ordinal'] + 1,
             policy_version, recent_limit=0)
         fingerprint = prefix_fingerprint(prefix, policy_version)
-        if fingerprint != prefix_fingerprint(current.entries, policy_version) or self.verified_context_sources(owner, sources) != sources:
+        if fingerprint != prefix_fingerprint(current.entries, policy_version) or self.verified_context_sources(
+                owner, sources, accepted['conversation_id']) != sources:
             raise ContextError('snapshot_changed')
         checkpoint_id = str(uuid4())
         self.db.add(ChatContextCheckpoint(id=checkpoint_id, conversation_id=accepted['conversation_id'],
@@ -323,7 +409,7 @@ class ConversationService:
             raise ConversationError(409, 'version_conflict')
         chat.title, chat.version, chat.updated_at = title, chat.version + 1, datetime.now(timezone.utc)
         self.db.flush()
-        result = self.metadata(chat)
+        result = self._metadata_page(owner, [chat])[0]
         self.db.commit()
         return result
 
@@ -351,8 +437,13 @@ class ConversationService:
                                     turn_id=attempt.turn_id, attempt_id=attempt.id)
 
     def accept(self, owner: str, request_id: str, message: str | None, model_id: str,
-               conversation_id: str | None = None, turn_id: str | None = None, *, fingerprint: str | None = None) -> dict:
-        """Atomically admit a question/retry before provider work; never hold this transaction during IO."""
+               conversation_id: str | None = None, turn_id: str | None = None, *, fingerprint: str | None = None,
+               project_id: str | None = None) -> dict:
+        """Atomically admit a question/retry before provider work; never hold this transaction during IO.
+
+        A new conversation gets ``project_id``, already checked by the caller with
+        ``require_project_for_new_chat``; it is fixed for the conversation's lifetime.
+        """
         import hashlib
         from uuid import uuid4
         from datetime import timedelta
@@ -374,7 +465,7 @@ class ConversationService:
         else:
             if turn_id or not message or not message.strip():
                 raise ConversationError(422, 'invalid_chat_request')
-            chat = ChatConversation(id=str(uuid4()), owner_user_id=owner,
+            chat = ChatConversation(id=str(uuid4()), owner_user_id=owner, project_id=project_id,
                                     title=' '.join(message.split())[:80], created_at=now, updated_at=now)
             self.db.add(chat)
             self.db.flush()

@@ -81,7 +81,11 @@ try {
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('response', async (response) => {
       const url = new URL(response.url());
-      if (/^\/(admin\/)?documents\//.test(url.pathname) && url.pathname !== '/documents/retrieve') {
+      // The list is GET /documents?library=… (FE024-001); status and upload stay under /documents/.
+      if (
+        /^\/(admin\/)?documents(\/|$)/.test(url.pathname) &&
+        url.pathname !== '/documents/retrieve'
+      ) {
         try {
           libraryBodies.push({ path: url.pathname, body: await response.text() });
         } catch {
@@ -162,9 +166,17 @@ try {
   await library(admin).locator('.empty').waitFor();
   await search.fill('');
   await library(admin).getByText(title, { exact: true }).waitFor();
-  await library(admin).locator('select').selectOption('failed');
+  // The status filter is a menu in the Status column header; its button shows the choice.
+  async function chooseStatus(current, status) {
+    await library(admin).getByRole('button', { name: current, exact: true }).click();
+    await admin
+      .getByRole('menuitemradio', { name: catalog[`upload.status.${status}`], exact: true })
+      .click();
+  }
+  await chooseStatus(catalog['documents.columns.status'], 'failed');
   await library(admin).locator('.empty').waitFor();
-  await library(admin).locator('select').selectOption('ready');
+  // The header stays while the filter hides every row, so it can be changed back.
+  await chooseStatus(catalog['upload.status.failed'], 'ready');
   await library(admin).getByText(title, { exact: true }).waitFor();
   assert.equal(await rows(admin).count(), 1);
   checks++;
@@ -180,7 +192,7 @@ try {
     0,
   );
   const readerApi = await reader.evaluate(async (documentId) => {
-    const list = await fetch('/documents/company');
+    const list = await fetch('/documents?library=company');
     const status = await fetch(`/documents/${documentId}/status`);
     const csrf = (await (await fetch('/auth/session')).json()).csrf_token;
     const upload = await fetch('/admin/documents/company', {

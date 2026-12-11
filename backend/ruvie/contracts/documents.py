@@ -35,9 +35,28 @@ class CompanyDocumentUploadReceipt(BaseModel):
     document: CompanyDocument
 
 
-class CompanyDocumentsPage(BaseModel):
-    """One list page, newest first; ``next_cursor`` is opaque and null on the last page."""
-    items: list[CompanyDocument]
+class LibraryProject(BaseModel):
+    """Project of a project-library document; sent only with a document the user may read."""
+    id: str
+    code: str
+    name: str
+    archived: bool
+
+
+class LibraryRef(BaseModel):
+    """Library a document belongs to; ``project`` is null for the company library."""
+    type: Literal["company", "project"]
+    project: LibraryProject | None
+
+
+class LibraryDocument(CompanyDocument):
+    """Document of any library: the company document fields plus its library."""
+    library: LibraryRef
+
+
+class LibraryDocumentsPage(BaseModel):
+    """One page of ``GET /documents``, newest first; ``next_cursor`` is null on the last page."""
+    items: list[LibraryDocument]
     next_cursor: str | None
 
 

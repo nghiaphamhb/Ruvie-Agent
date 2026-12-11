@@ -364,7 +364,8 @@ try {
       };
     });
     assert.ok(controls.height >= 44);
-    assert.ok(controls.radius >= 8);
+    // AGENTS.md: inputs use a 4px corner radius (buttons 8px).
+    assert.equal(controls.radius, 4);
     assert.equal(controls.toggleInside, true);
     assert.ok(controls.buttonContrast >= 4.5, `submit contrast in ${theme}`);
     assert.equal(controls.inputColor, theme === 'dark' ? 'rgb(240, 246, 252)' : 'rgb(35, 77, 112)');

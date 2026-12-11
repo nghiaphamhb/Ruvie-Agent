@@ -49,7 +49,7 @@
     white-space: pre-wrap;
     padding: 16px;
     background: var(--soft);
-    border-radius: 12px;
+    border-radius: 4px;
   }
   summary {
     min-height: 44px;

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { loadState, json } from './state-loader.mjs';
 
-const mod = await loadState('../src/lib/features/documents/company-documents-state.svelte.ts');
+const mod = await loadState('../src/lib/features/documents/documents-state.svelte.ts');
 const row = {
   document_id: 'doc-1',
   title: 'Guide',
@@ -14,13 +14,14 @@ const row = {
   uploaded_at: '2026-12-06T09:00:00Z',
   uploader: null,
   error_code: null,
+  library: { type: 'company', project: null },
 };
 
 test('loadMore sends current filters and cursor and merges duplicate IDs', async (t) => {
   const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
     json({ items: [row], next_cursor: 'page-2' }),
   );
-  const state = mod.createCompanyDocumentsState({ onexpired() {} });
+  const state = mod.createDocumentsState({ onexpired() {} });
   t.after(() => state.dispose());
   state.setQuery('Guide');
   await state.setStatus('ready');
@@ -46,7 +47,7 @@ test('loadMore blocks duplicate requests and retains data on failure', async (t)
   const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
     json({ items: [row], next_cursor: 'page-2' }),
   );
-  const state = mod.createCompanyDocumentsState({ onexpired() {} });
+  const state = mod.createDocumentsState({ onexpired() {} });
   t.after(() => state.dispose());
   await state.loadMore();
   assert.equal(fetchMock.mock.callCount(), 0);
@@ -80,7 +81,7 @@ test('filter changes discard a late loadMore response', async (t) => {
   const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
     json({ items: [row], next_cursor: 'page-2' }),
   );
-  const state = mod.createCompanyDocumentsState({ onexpired() {} });
+  const state = mod.createDocumentsState({ onexpired() {} });
   t.after(() => state.dispose());
   await state.reload();
   fetchMock.mock.mockImplementation((_url, options) => {
@@ -105,7 +106,7 @@ test('search waits 300 ms after the last edit and resets previous results', asyn
   const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
     json({ items: [row], next_cursor: 'next' }),
   );
-  const state = mod.createCompanyDocumentsState({ onexpired() {} });
+  const state = mod.createDocumentsState({ onexpired() {} });
   t.after(() => state.dispose());
   await state.reload();
   state.setQuery('V');
@@ -132,7 +133,7 @@ test('status changes load immediately with the current search and cancel debounc
   const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
     json({ items: [], next_cursor: null }),
   );
-  const state = mod.createCompanyDocumentsState({ onexpired() {} });
+  const state = mod.createDocumentsState({ onexpired() {} });
   t.after(() => state.dispose());
   state.setQuery('VPN');
   await state.setStatus('ready');
@@ -161,7 +162,7 @@ test('editing search immediately invalidates an older request', async (t) => {
       release = resolve;
     });
   });
-  const state = mod.createCompanyDocumentsState({
+  const state = mod.createDocumentsState({
     onexpired() {
       expired++;
     },
@@ -183,7 +184,7 @@ test('dispose cancels pending search and clears filters', async (t) => {
   const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
     json({ items: [], next_cursor: null }),
   );
-  const state = mod.createCompanyDocumentsState({ onexpired() {} });
+  const state = mod.createDocumentsState({ onexpired() {} });
   await state.setStatus('failed');
   state.setQuery('VPN');
   state.dispose();
@@ -206,7 +207,7 @@ test('documents list distinguishes initial loading, success and an empty collect
         release = resolve;
       }),
   );
-  const state = mod.createCompanyDocumentsState({ onexpired() {} });
+  const state = mod.createDocumentsState({ onexpired() {} });
   assert.equal(state.loaded, false);
   const first = state.reload();
   assert.equal(state.loading, true);
@@ -229,7 +230,7 @@ test('documents refresh retains previous data on failure and recovers', async (t
   const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
     json({ items: [row], next_cursor: 'next' }),
   );
-  const state = mod.createCompanyDocumentsState({ onexpired() {} });
+  const state = mod.createDocumentsState({ onexpired() {} });
   await state.reload();
   fetchMock.mock.mockImplementation(async () => json({ detail: 'PRIVATE' }, 503));
   await state.reload();
@@ -248,7 +249,7 @@ test('initial list failure remains distinct from an empty collection', async (t)
   t.mock.method(globalThis, 'fetch', async () => {
     throw new Error('PRIVATE');
   });
-  const state = mod.createCompanyDocumentsState({ onexpired() {} });
+  const state = mod.createDocumentsState({ onexpired() {} });
   await state.reload();
   assert.equal(state.loaded, false);
   assert.equal(state.loading, false);
@@ -268,7 +269,7 @@ test('superseded requests cannot replace data, clear loading or expire the sessi
           pending.push({ resolve, signal: options.signal });
         }),
     );
-    const state = mod.createCompanyDocumentsState({
+    const state = mod.createDocumentsState({
       onexpired() {
         expired++;
       },
@@ -292,7 +293,7 @@ test('current 401 clears state, expires once and blocks further loads', async (t
   const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
     json({ items: [row], next_cursor: null }),
   );
-  const state = mod.createCompanyDocumentsState({
+  const state = mod.createDocumentsState({
     onexpired() {
       expired++;
     },
@@ -320,7 +321,7 @@ test('dispose aborts requests and ignores late success and unauthorized response
         release = resolve;
       });
     });
-    const state = mod.createCompanyDocumentsState({
+    const state = mod.createDocumentsState({
       onexpired() {
         expired++;
       },
@@ -339,4 +340,50 @@ test('dispose aborts requests and ignores late success and unauthorized response
     assert.equal(state.loading, false);
     assert.equal(state.error, null);
   }
+});
+
+test('the owner lists all libraries first, then the chosen library, and maps project_not_found', async (t) => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
+    json({ items: [row], next_cursor: null }),
+  );
+  const state = mod.createDocumentsState({ onexpired() {} });
+  t.after(() => state.dispose());
+  await state.reload();
+  const firstUrl = new URL(fetchMock.mock.calls[0].arguments[0], 'http://localhost');
+  assert.equal(firstUrl.searchParams.get('library'), 'all');
+  assert.equal(firstUrl.searchParams.has('project_id'), false);
+
+  fetchMock.mock.mockImplementation(async () =>
+    json({ detail: { code: 'project_not_found' } }, 404),
+  );
+  await state.setLibrary({ type: 'project', projectId: 'project-1' });
+  const projectUrl = new URL(fetchMock.mock.calls[1].arguments[0], 'http://localhost');
+  assert.equal(projectUrl.searchParams.get('library'), 'project');
+  assert.equal(projectUrl.searchParams.get('project_id'), 'project-1');
+  assert.deepEqual([...state.items], []);
+  assert.equal(state.error, 'project_unavailable');
+
+  // Choosing the same library again sends nothing; another library loads again.
+  await state.setLibrary({ type: 'project', projectId: 'project-1' });
+  assert.equal(fetchMock.mock.callCount(), 2);
+  fetchMock.mock.mockImplementation(async () => json({ items: [row], next_cursor: null }));
+  await state.setLibrary({ type: 'company' });
+  assert.equal(fetchMock.mock.callCount(), 3);
+  assert.equal(state.error, null);
+  assert.deepEqual([...state.items], [row]);
+});
+
+test('an owner created for one library lists that library first', async (t) => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
+    json({ items: [], next_cursor: null }),
+  );
+  const state = mod.createDocumentsState({
+    onexpired() {},
+    library: { type: 'project', projectId: 'project-1' },
+  });
+  t.after(() => state.dispose());
+  await state.reload();
+  const url = new URL(fetchMock.mock.calls[0].arguments[0], 'http://localhost');
+  assert.equal(url.searchParams.get('library'), 'project');
+  assert.equal(url.searchParams.get('project_id'), 'project-1');
 });

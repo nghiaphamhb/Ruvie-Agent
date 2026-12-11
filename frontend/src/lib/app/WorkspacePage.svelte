@@ -2,27 +2,30 @@
   import { i18n } from '../i18n/index.ts';
   import { toast } from 'svelte-sonner';
   import ModelSelector from '../features/ai/models/ModelSelector.svelte';
+  import Icon from '../shared/Icon.svelte';
   import type { UiMessage } from '../i18n/messages.ts';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { getAuthSession, type AuthUser } from '../features/auth/auth-api.ts';
   import { startPresence } from '../features/auth/presence.ts';
   import { message } from '../i18n/messages.ts';
-  import AdminPage from './AdminPage.svelte';
   import { createChatState } from '../features/chat/chat-state.svelte.ts';
   import { createProjectsState } from '../features/projects/projects-state.svelte.ts';
   import DocumentsView from '../features/documents/DocumentsView.svelte';
-  import { createCompanyDocumentsState } from '../features/documents/company-documents-state.svelte.ts';
+  import { createDocumentsState } from '../features/documents/documents-state.svelte.ts';
+  import ProjectPage from '../features/projects/ProjectPage.svelte';
+  import { createProjectPageState } from '../features/projects/project-page-state.svelte.ts';
+  import { createProjectMembersAdminState } from '../features/projects/project-members-admin-state.svelte.ts';
   import { createLlmState } from '../features/ai/models/models-state.svelte.ts';
   import { createOrganizationLlmState } from '../features/ai/connections/organization-llm-state.svelte.ts';
   import { createEmbeddingState } from '../features/ai/connections/embedding-state.svelte.ts';
-  import EmbeddingConnectionForm from '../features/ai/connections/EmbeddingConnectionForm.svelte';
-  import LlmConnectionForm from '../features/ai/connections/LlmConnectionForm.svelte';
   import ProjectsView from '../features/projects/ProjectsView.svelte';
   import FeaturePlaceholder from '../shared/FeaturePlaceholder.svelte';
   import AppSidebar from './layout/AppSidebar.svelte';
   import {
     viewLabels,
     workspaceViewUrl,
+    isAdminView,
+    type AdminView,
     conversationUrl,
     readWorkspaceLocation,
     type WorkspaceView,
@@ -32,6 +35,8 @@
   import { createThemeState } from '../features/settings/theme.ts';
   import ChatControlsPanel from '../features/chat/ChatControlsPanel.svelte';
   import ConversationList from '../features/chat/ConversationList.svelte';
+  import ProjectFilterMenu from '../features/chat/ProjectFilterMenu.svelte';
+  import { createConversationListState } from '../features/chat/conversation-list-state.svelte.ts';
   import SurfaceDialog from '../shared/SurfaceDialog.svelte';
   import ChatView from '../features/chat/ChatView.svelte';
   let {
@@ -51,7 +56,30 @@
   } = $props();
   let activeView = $state<WorkspaceView>('chat'),
     sidebarCollapsed = $state(false);
-  let retainedAdminView = $state<'admin-users' | 'admin-settings' | null>(null);
+  let retainedAdminView = $state<AdminView | null>(null);
+
+  // The admin area is a separate chunk, loaded only when an administrator opens an admin
+  // view; other users never download it. Once loaded, the component renders at once.
+  // A browser remembers a failed import() for the page's lifetime, so after a failure
+  // only reloading the page can load it again.
+  type AdminAreaComponent = (typeof import('./AdminArea.svelte'))['default'];
+  let AdminArea = $state<AdminAreaComponent | null>(null);
+  let adminAreaFailed = $state(false);
+  let adminAreaLoad: Promise<void> | null = null;
+  /** Load the admin chunk once per page; never rejects. */
+  function loadAdminArea(): Promise<void> {
+    adminAreaLoad ??= import('./AdminArea.svelte').then(
+      (module) => {
+        AdminArea = module.default;
+      },
+      () => {
+        adminAreaFailed = true;
+      },
+    );
+    return adminAreaLoad;
+  }
+  // Where the project page's back button returns: the Projects list or Admin → Projects.
+  let projectReturnView = $state<'projects' | 'admin-projects'>('projects');
   let accountName = $state(untrack(() => authUser.display_name));
   let controlsOpen = $state(false);
 
@@ -137,13 +165,76 @@
     },
   });
   const projects = createProjectsState({ onexpired: clearSession });
-  const documents = createCompanyDocumentsState({
+  // History view list: separate from the sidebar list so its project filter
+  // never changes the sidebar. Rename/delete go through the chat owner.
+  const historyList = createConversationListState({
+    csrfToken: sessionCsrf,
+    onexpired: clearSession,
+    actions: chat,
+  });
+  const documents = createDocumentsState({
     csrfToken: sessionCsrf,
     onexpired: clearSession,
     onadminrequired: () => {
       void verifyUploadAccess();
     },
   });
+  // The open project page owns two request owners; both are replaced when the project changes.
+  let projectPage = $state<ReturnType<typeof createProjectPageState> | null>(null);
+  let projectDocuments = $state<ReturnType<typeof createDocumentsState> | null>(null);
+  // Admin member management for the open project; created only for an administrator.
+  let projectMembersAdmin = $state<ReturnType<typeof createProjectMembersAdminState> | null>(null);
+  // The user's own conversations in the open project (tab "My conversations").
+  let projectConversations = $state<ReturnType<typeof createConversationListState> | null>(null);
+  /** Create the owners of one project page, unless that project is already open. */
+  function openProjectPage(projectId: string) {
+    if (projectPage?.projectId === projectId) return;
+    closeProjectPage();
+    projectPage = createProjectPageState({
+      projectId,
+      onexpired: clearSession,
+      onunavailable: () => void projectUnavailable(),
+    });
+    projectDocuments = createDocumentsState({
+      csrfToken: sessionCsrf,
+      onexpired: clearSession,
+      library: { type: 'project', projectId },
+    });
+    projectConversations = createConversationListState({
+      csrfToken: sessionCsrf,
+      onexpired: clearSession,
+      projectId,
+      actions: chat,
+    });
+    if (canAdmin) {
+      projectMembersAdmin = createProjectMembersAdminState({
+        projectId,
+        csrfToken: sessionCsrf,
+        onexpired: clearSession,
+        onforbidden: () => void lostAdminAccess(),
+        onunavailable: () => void projectUnavailable(),
+        // The overview shows the member count, so it reloads after a change.
+        onchanged: () => void projectPage?.reload(),
+      });
+    }
+  }
+  function closeProjectPage() {
+    projectPage?.dispose();
+    projectDocuments?.dispose();
+    projectMembersAdmin?.dispose();
+    projectConversations?.dispose();
+    projectPage = null;
+    projectDocuments = null;
+    projectMembersAdmin = null;
+    projectConversations = null;
+  }
+  /** The server no longer lets this user open the project: go back to Projects. */
+  async function projectUnavailable() {
+    closeProjectPage();
+    void projects.reload();
+    await selectView('projects', 'replace');
+    navigationNotice = message('projectPage.unavailable');
+  }
   // A lost admin role drops the upload draft even while Documents is not the open view.
   // Only canAdmin is tracked; the owner's own state must not re-run this effect.
   $effect(() => {
@@ -157,8 +248,10 @@
     navigationGeneration++;
     viewRestoreSequence++;
     chat.dispose();
+    historyList.dispose();
     projects.dispose();
     documents.dispose();
+    closeProjectPage();
     llm.dispose();
     organizationLlm.dispose();
     embedding.dispose();
@@ -213,12 +306,13 @@
     mode: 'push' | 'replace' = 'push',
     moveFocus = true,
     restoring = false,
+    projectId: string | null = null,
   ) {
     if (expired || workspaceDisposed) return;
     if (!restoring) viewRestoreSequence++;
     const current = ++navigationGeneration;
     navigationNotice = null;
-    if (view === 'admin-users' || view === 'admin-settings') {
+    if (isAdminView(view)) {
       if (!canAdmin) {
         view = 'chat';
         mode = 'replace';
@@ -245,15 +339,30 @@
         }
       }
     }
-    const url = workspaceViewUrl(window.location.href, view);
+    if (view === 'project') {
+      if (projectId) openProjectPage(projectId);
+      else view = 'projects';
+    } else if (view !== 'settings') {
+      closeProjectPage();
+    }
+    const url = workspaceViewUrl(
+      window.location.href,
+      view,
+      view === 'project' ? (projectPage?.projectId ?? null) : null,
+    );
     if (url.href !== window.location.href) {
       if (mode === 'replace') history.replaceState({}, '', url);
       else history.pushState({}, '', url);
     }
     // Personal settings preserve an open admin form; other destinations dispose it.
-    if (view === 'admin-users' || view === 'admin-settings') retainedAdminView = view;
+    if (isAdminView(view)) retainedAdminView = view;
     else if (view !== 'settings') retainedAdminView = null;
+    // The History view may be stale after chatting elsewhere, so it reloads on entry.
+    if (view === 'history' && activeView !== 'history') void historyList.loadList();
     activeView = view;
+    // The admin area loads on first use; wait for it so its heading can take focus.
+    // A failed load shows its own alert, so navigation still finishes.
+    if (isAdminView(view) && !AdminArea) await loadAdminArea();
     await tick();
     if (!moveFocus || current !== navigationGeneration || expired) return;
     const heading = [
@@ -309,12 +418,12 @@
    */
   async function restoreView(moveFocus = true) {
     const current = ++viewRestoreSequence;
-    const { view, conversationId: id } = readWorkspaceLocation(window.location.href);
+    const { view, conversationId: id, projectId } = readWorkspaceLocation(window.location.href);
     if (id !== chat.conversationId) {
       if (!(await maySwitch())) {
         if (current !== viewRestoreSequence || workspaceDisposed) return;
         setConversationUrl(chat.conversationId ?? '', 'replace');
-        await selectView(activeView, 'replace', false, true);
+        await selectView(activeView, 'replace', false, true, projectPage?.projectId ?? null);
         return;
       }
       if (current !== viewRestoreSequence || workspaceDisposed) return;
@@ -323,7 +432,7 @@
     }
     if (current !== viewRestoreSequence || workspaceDisposed) return;
     setConversationUrl(chat.conversationId ?? '', 'replace');
-    await selectView(view, 'replace', moveFocus, true);
+    await selectView(view, 'replace', moveFocus, true, projectId);
   }
   async function lostAdminAccess() {
     let session;
@@ -371,9 +480,14 @@
     adminRevoked = true;
     navigationNotice = message('admin.errors.admin_required');
   }
-  async function newChat() {
+  /**
+   * Open an empty chat. With `project`, the first question creates a conversation in
+   * that project (the server checks access); the project is not kept on reload.
+   */
+  async function newChat(project?: { id: string; name: string }) {
     if (!(await maySwitch())) return;
-    chat.reset();
+    if (project) chat.startInProject(project);
+    else chat.reset();
     const url = new URL(window.location.href);
     url.searchParams.delete('conversation');
     url.searchParams.delete('view');
@@ -381,9 +495,15 @@
     await selectView('chat');
     document.getElementById('question')?.focus();
   }
+  /** Open a project page from a Projects card; the server checks access when it loads. */
   async function selectProject(id: string) {
-    if (!projects.projects.some((project) => project.id === id)) return;
-    await selectView('documents');
+    projectReturnView = 'projects';
+    await selectView('project', 'push', true, false, id);
+  }
+  /** Open a project page from Admin → Projects; back returns to the admin table. */
+  async function openAdminProject(id: string) {
+    projectReturnView = 'admin-projects';
+    await selectView('project', 'push', true, false, id);
   }
 </script>
 
@@ -435,10 +555,17 @@
           {#if !selectedModel}<span aria-hidden="true">+</span>{/if}
         </button>
       {/if}
+      {#if chat.project}
+        <span class="chat-project-chip"
+          ><Icon name="projects" />{$i18n.t('chat.projectChip', {
+            name: chat.project.name,
+          })}</span
+        >
+      {/if}
     {/if}
   {/snippet}
   {#snippet sidebar()}<AppSidebar
-      {activeView}
+      activeView={activeView === 'project' ? 'projects' : activeView}
       {accountName}
       {canAdmin}
       busy={authBusy}
@@ -459,41 +586,34 @@
   {#if navigationNotice}<p role="alert">{$i18n.message(navigationNotice)}</p>{/if}
   {#if retainedAdminView && canAdmin}
     <div class="view-panel" hidden={activeView === 'settings'}>
-      <AdminPage
-        actorUserId={authUser.id}
-        csrfToken={sessionCsrf}
-        onexpired={clearSession}
-        onforbidden={lostAdminAccess}
-        view={retainedAdminView}
-        active={activeView !== 'settings'}
-        onselect={(view) => selectView(view, 'push', false)}
-      >
-        {#snippet settings()}
-          <SettingsPanel
-            {theme}
-            system
-            active={activeView === 'admin-settings' && canAdmin}
-            bind:connection={aiConnection}
+      {#if AdminArea}
+        <AdminArea
+          actorUserId={authUser.id}
+          csrfToken={sessionCsrf}
+          onexpired={clearSession}
+          onforbidden={lostAdminAccess}
+          view={retainedAdminView}
+          active={activeView !== 'settings'}
+          onselect={(view: AdminView) => selectView(view, 'push', false)}
+          onprojectschanged={() => void projects.reload()}
+          onopenproject={(id: string) => void openAdminProject(id)}
+          {theme}
+          settingsActive={activeView === 'admin-settings' && canAdmin}
+          {organizationLlm}
+          {embedding}
+          formsDisabled={chat.busy || authBusy}
+          bind:aiConnection
+        />
+      {:else if adminAreaFailed}
+        <div class="admin-area-status" role="alert">
+          <p>{$i18n.t('admin.areaLoadFailed')}</p>
+          <button type="button" onclick={() => window.location.reload()}
+            >{$i18n.t('admin.areaReload')}</button
           >
-            <div hidden={aiConnection !== 'reply'}>
-              <LlmConnectionForm
-                state={organizationLlm}
-                visible={aiConnection === 'reply'}
-                active={activeView === 'admin-settings' && canAdmin}
-                disabled={chat.busy || authBusy}
-              />
-            </div>
-            <div hidden={aiConnection !== 'embedding'}>
-              <EmbeddingConnectionForm
-                state={embedding}
-                active={activeView === 'admin-settings' && canAdmin}
-                visible={aiConnection === 'embedding'}
-                disabled={chat.busy || authBusy}
-              />
-            </div>
-          </SettingsPanel>
-        {/snippet}
-      </AdminPage>
+        </div>
+      {:else}
+        <p class="admin-area-status" role="status">{$i18n.t('admin.areaLoading')}</p>
+      {/if}
     </div>
   {/if}
   <div class="view-panel" hidden={activeView !== 'settings'}>
@@ -520,8 +640,27 @@
     >
   </SurfaceDialog>
   <div class="view-panel" hidden={activeView !== 'history'}>
-    <h1 data-history-heading tabindex="-1">{$i18n.t('workspace.conversations')}</h1>
-    <ConversationList state={chat} onselect={openConversation} />
+    <section class="history-page">
+      <div class="history-header">
+        <div>
+          <h1 data-history-heading tabindex="-1">{$i18n.t('workspace.conversations')}</h1>
+          {#if historyList.conversations.length}
+            <!-- Pages load on demand, so "N+" until the last page is loaded. -->
+            <p class="history-count">
+              {$i18n.t(historyList.listCursor ? 'history.countMore' : 'history.count', {
+                count: historyList.conversations.length,
+              })}
+            </p>
+          {/if}
+        </div>
+        <ProjectFilterMenu
+          projects={projects.projects}
+          selected={historyList.projectId}
+          onchange={(id) => void historyList.setProject(id)}
+        />
+      </div>
+      <ConversationList state={historyList} onselect={openConversation} showProject />
+    </section>
   </div>
   <div class="view-panel chat-view" hidden={activeView !== 'chat'}>
     {#if chat.loading}<p role="status">{$i18n.t('history.loading')}</p>{/if}
@@ -549,6 +688,7 @@
       onsubmit={submitChat}
       onstop={chat.stop}
       onretry={chat.retry}
+      readOnlyReason={chat.readOnly}
     />
   </div>
   <div class="view-panel" hidden={activeView !== 'projects'}>
@@ -562,10 +702,33 @@
   </div>
   {#if activeView === 'documents'}
     <div class="view-panel">
-      <DocumentsView {documents} {canAdmin} />
+      <DocumentsView
+        {documents}
+        {canAdmin}
+        projects={projects.projects}
+        projectsLoading={projects.loading}
+        projectsError={projects.error !== null}
+        onretryprojects={() => void projects.reload()}
+        onprojectsstale={() => void projects.reload()}
+      />
     </div>
   {/if}
-  {#if !['history', 'chat', 'projects', 'documents', 'settings', 'admin-users', 'admin-settings'].includes(activeView)}<div
+  {#if activeView === 'project' && projectPage && projectDocuments}
+    <div class="view-panel">
+      <ProjectPage
+        page={projectPage}
+        documents={projectDocuments}
+        {canAdmin}
+        membersAdmin={canAdmin ? (projectMembersAdmin ?? undefined) : undefined}
+        onback={() => void selectView(canAdmin ? projectReturnView : 'projects')}
+        onunavailable={() => void projectUnavailable()}
+        onnewchat={(project) => void newChat(project)}
+        conversations={projectConversations ?? undefined}
+        onopenconversation={(id) => void openConversation(id)}
+      />
+    </div>
+  {/if}
+  {#if !['history', 'chat', 'projects', 'project', 'documents', 'settings', 'admin-users', 'admin-projects', 'admin-settings'].includes(activeView)}<div
       class="view-panel"
     >
       <FeaturePlaceholder view={activeView} title={viewLabels[activeView]} />

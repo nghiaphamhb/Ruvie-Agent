@@ -1,4 +1,4 @@
-"""Run the private document-ingestion worker as a separate process."""
+"""Run the private document worker as a separate process: ingestion and blob deletion."""
 
 import logging
 import signal
@@ -10,6 +10,7 @@ from ruvie.adapters.blob_storage import DEFAULT_BLOB_ROOT, LocalBlobStore
 from ruvie.services.ai.embedding import EmbeddingConnectionService
 from ruvie.config import load_settings
 from ruvie.database import create_database_engine, create_session_factory
+from ruvie.services.documents.blob_deletion import BlobDeletionWorker
 from ruvie.services.documents.ingestion import DocumentIngestionWorker
 
 
@@ -50,14 +51,18 @@ def main() -> int:
         # One fresh session per job; the worker heartbeat uses separate sessions.
         def run_once() -> str | None:
             with session_factory() as session:
-                return DocumentIngestionWorker(
+                job_id = DocumentIngestionWorker(
                     session, blob_store, None, settings.embedding_profile,
                     session_factory=session_factory, embedder_resolver=resolve_embedder,
                 ).run_next()
+            # Then delete one blob of a purged project; the loop sleeps only when both are idle.
+            with session_factory() as session:
+                deletion_id = BlobDeletionWorker(session, blob_store).run_next()
+            return job_id or deletion_id
 
-        logging.info("Document ingestion worker started")
+        logging.info("Document worker started (ingestion and blob deletion)")
         run_worker_loop(run_once, stop_event)
-        logging.info("Document ingestion worker stopped")
+        logging.info("Document worker stopped")
         return 0
     finally:
         for signum, handler in previous_handlers.items():

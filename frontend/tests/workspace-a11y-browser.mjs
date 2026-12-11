@@ -42,7 +42,23 @@ export async function runWorkspaceAccessibilityChecks(browser, origin) {
           csrf_token: 'csrf',
         });
       if (api === '/projects')
-        return json({ items: [{ id: 'p', name: 'Название проекта '.repeat(10), code: 'CODE' }] });
+        return json({
+          items: [{ id: 'p', name: 'Название проекта '.repeat(10), code: 'CODE', archived: false }],
+        });
+      // FE024: a project card opens the project page (overview, members, latest documents).
+      if (api === '/projects/p')
+        return json({
+          id: 'p',
+          name: 'Название проекта '.repeat(10),
+          code: 'CODE',
+          archived: false,
+          description: 'Описание проекта '.repeat(20),
+          member_count: 1,
+          documents: { pending: 0, running: 0, ready: 0, failed: 0 },
+        });
+      if (api === '/projects/p/members')
+        return json({ items: [{ id: 'layout', display_name: 'Участник' }] });
+      if (api === '/documents') return json({ items: [], next_cursor: null });
       if (api === '/llm/connection')
         return json({
           configured: true,
@@ -200,9 +216,7 @@ export async function runWorkspaceAccessibilityChecks(browser, origin) {
       await page.locator('.project-card').focus();
       await visibleFocus();
       await page.locator('.project-card').click();
-      await page
-        .getByRole('heading', { name: ru['documents.tableCaption'], exact: true })
-        .waitFor();
+      await page.locator('#project-heading', { hasText: 'Название проекта' }).waitFor();
       await bounds();
       await showWorkspaceView(page, ru['nav.chat']);
       assert.equal(await page.locator('#question').inputValue(), 'Draft');

@@ -15,12 +15,25 @@ from ruvie.services.ai.embedding import EmbeddingUnavailableError
 
 @dataclass(frozen=True)
 class AuthorizedScope:
-    """Search identity built by the server, not an ACL scope supplied by clients."""
+    """Search identity and library scope built by the server, never supplied by clients.
+
+    ``conversation`` False: plain document search with the chat rules (company
+    library and open projects the user may read). ``conversation`` True: one chat
+    conversation; only the company library plus ``project_id`` when it is set.
+    """
     user_id: str
+    conversation: bool = False
+    project_id: str | None = None
 
     @classmethod
     def for_user(cls, user_id: str) -> "AuthorizedScope":
+        """Scope for document search outside any conversation."""
         return cls(user_id)
+
+    @classmethod
+    def for_conversation(cls, user_id: str, project_id: str | None) -> "AuthorizedScope":
+        """Scope for one conversation; ``project_id`` comes from the stored conversation."""
+        return cls(user_id, True, project_id)
 
 
 class PgvectorChunkRepository:
@@ -38,9 +51,14 @@ class PgvectorChunkRepository:
         if len(query_embedding) != 1024 or limit <= 0:
             raise ValueError("query embedding must have 1024 dimensions and limit must be positive")
         # Filter document access in SQL before similarity ranking or exposing chunk text.
-        readable = DocumentAccessService.readable_documents_statement(
-            self.session, scope.user_id
-        ).with_only_columns(Document.id)
+        # Chat rules: readable by this user, and never from an archived project.
+        # A conversation narrows them further to its own libraries.
+        if scope.conversation:
+            allowed = DocumentAccessService.conversation_documents_statement(
+                self.session, scope.user_id, scope.project_id)
+        else:
+            allowed = DocumentAccessService.chat_documents_statement(self.session, scope.user_id)
+        readable = allowed.with_only_columns(Document.id)
         # Chunks of a document still being processed stay hidden until its job is ready.
         statement = select(DocumentChunk).join(
             IngestionJob, IngestionJob.document_id == DocumentChunk.document_id
@@ -75,11 +93,22 @@ class AuthorizedRetrievalService:
         query_embedding: list[float],
         *,
         limit: int = 10,
+        scope: AuthorizedScope | None = None,
     ) -> list[RetrievalHit]:
-        """Retrieve allowed chunks, attach citations, commit the audit, and return hits."""
-        chunks = PgvectorChunkRepository(self.session).search(
-            AuthorizedScope.for_user(user_id), query_embedding, limit=limit
-        )
+        """Retrieve allowed chunks, attach citations, commit the audit, and return hits.
+
+        Args:
+            user_id: Trusted identity from the authenticated session.
+            query_embedding: 1024-dimension query vector.
+            limit: Maximum number of hits.
+            scope: Conversation scope from ``AuthorizedScope.for_conversation``; chat
+                must pass it. None means plain search (``AuthorizedScope.for_user``).
+        """
+        if scope is None:
+            scope = AuthorizedScope.for_user(user_id)
+        elif scope.user_id != user_id:
+            raise ValueError("scope belongs to another user")
+        chunks = PgvectorChunkRepository(self.session).search(scope, query_embedding, limit=limit)
         hits = [self._build_hit(chunk) for chunk in chunks]
         self._append_audit(user_id, hits)
         self.session.commit()

@@ -5,13 +5,17 @@ import {
   getCompanyDocumentProcessingStatus,
   uploadCompanyDocument,
   buildCompanyDocumentFormData,
-  listCompanyDocuments,
+  listLibraryDocuments,
   isCompanyDocumentStatus,
   isCompanyDocumentProcessingStatus,
   isCompanyDocument,
-  isCompanyDocumentsPage,
+  isLibraryDocument,
+  isLibraryDocumentsPage,
   isUploadCompanyDocumentReceipt,
-} from '../src/lib/features/documents/company-documents-api.ts';
+} from '../src/lib/features/documents/documents-api.ts';
+
+// The Documents view lists the company library until the library tree arrives (FE024-002).
+const COMPANY = { type: 'company' };
 
 test('preserves known upload validation codes on HTTP 422', async (t) => {
   const codes = [
@@ -101,7 +105,7 @@ test('rejects invalid document processing statuses', () => {
 
 const documentRequests = [
   ['status', (signal) => getCompanyDocumentProcessingStatus('document-1', signal)],
-  ['list', (signal) => listCompanyDocuments({}, signal)],
+  ['list', (signal) => listLibraryDocuments(COMPANY, {}, signal)],
   ['upload', (signal) => uploadCompanyDocument(uploadInput(), 'csrf-token', signal)],
 ];
 
@@ -182,14 +186,14 @@ test('preserves cancellation while reading the status response', async (t) => {
 });
 
 test('a reader can list documents but receives admin_required when uploading', async (t) => {
-  const page = { items: [document()], next_cursor: null };
+  const page = { items: [listed()], next_cursor: null };
   const fetchMock = t.mock.method(globalThis, 'fetch', async (url) => {
-    if (url === '/documents/company?limit=20') return Response.json(page);
+    if (url === '/documents?library=company&limit=20') return Response.json(page);
     assert.equal(url, '/admin/documents/company');
     return Response.json({ detail: { code: 'admin_required' } }, { status: 403 });
   });
 
-  assert.deepEqual(await listCompanyDocuments(), page);
+  assert.deepEqual(await listLibraryDocuments(COMPANY), page);
   await assert.rejects(uploadCompanyDocument(uploadInput(), 'reader-csrf'), {
     name: 'DocumentsApiError',
     kind: 'http',
@@ -202,7 +206,7 @@ test('a reader can list documents but receives admin_required when uploading', a
 for (const [name, request] of documentRequests) {
   test(`${name}: unavailable endpoints fail without retries or fallback`, async (t) => {
     const expectedUrl = {
-      list: '/documents/company?limit=20',
+      list: '/documents?library=company&limit=20',
       upload: '/admin/documents/company',
       status: '/documents/document-1/status',
     }[name];
@@ -508,13 +512,13 @@ test('builds multipart data with only the agreed upload fields', async () => {
 });
 
 test('requests the first page with cookies and no cache', async (t) => {
-  const page = { items: [document()], next_cursor: null };
+  const page = { items: [listed()], next_cursor: null };
   const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json(page));
 
-  assert.deepEqual(await listCompanyDocuments(), page);
+  assert.deepEqual(await listLibraryDocuments(COMPANY), page);
 
   const [url, options] = fetchMock.mock.calls[0].arguments;
-  assert.equal(url, '/documents/company?limit=20');
+  assert.equal(url, '/documents?library=company&limit=20');
   assert.equal(options.credentials, 'same-origin');
   assert.equal(options.cache, 'no-store');
 });
@@ -524,7 +528,7 @@ test('encodes search, status and pagination parameters', async (t) => {
     Response.json({ items: [], next_cursor: null }),
   );
 
-  await listCompanyDocuments({
+  await listLibraryDocuments(COMPANY, {
     query: '  VPN & Revit  ',
     status: 'ready',
     cursor: 'next+page/token',
@@ -535,6 +539,7 @@ test('encodes search, status and pagination parameters', async (t) => {
   assert.deepEqual(
     [...params.entries()],
     [
+      ['library', 'company'],
       ['limit', '20'],
       ['query', 'VPN & Revit'],
       ['status', 'ready'],
@@ -548,8 +553,8 @@ test('omits blank search and empty optional parameters', async (t) => {
     Response.json({ items: [], next_cursor: null }),
   );
 
-  await listCompanyDocuments({ query: '   ', cursor: '' });
-  assert.equal(fetchMock.mock.calls[0].arguments[0], '/documents/company?limit=20');
+  await listLibraryDocuments(COMPANY, { query: '   ', cursor: '' });
+  assert.equal(fetchMock.mock.calls[0].arguments[0], '/documents?library=company&limit=20');
 });
 
 test('returns safe HTTP errors without exposing response bodies', async (t) => {
@@ -561,7 +566,7 @@ test('returns safe HTTP errors without exposing response bodies', async (t) => {
         async () => new Response('private server details', { status }),
       );
 
-      await assert.rejects(listCompanyDocuments(), (error) => {
+      await assert.rejects(listLibraryDocuments(COMPANY), (error) => {
         assert.ok(error instanceof DocumentsApiError);
         assert.equal(error.kind, 'http');
         assert.equal(error.status, status);
@@ -577,7 +582,7 @@ test('converts fetch failures into safe network errors', async (t) => {
     throw new TypeError('private network details');
   });
 
-  await assert.rejects(listCompanyDocuments(), (error) => {
+  await assert.rejects(listLibraryDocuments(COMPANY), (error) => {
     assert.ok(error instanceof DocumentsApiError);
     assert.equal(error.kind, 'network');
     assert.equal(error.status, undefined);
@@ -588,7 +593,7 @@ test('converts fetch failures into safe network errors', async (t) => {
 
 test('rejects malformed JSON', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => new Response('{invalid'));
-  await assert.rejects(listCompanyDocuments(), {
+  await assert.rejects(listLibraryDocuments(COMPANY), {
     name: 'DocumentsApiError',
     kind: 'invalid_response',
   });
@@ -597,11 +602,11 @@ test('rejects malformed JSON', async (t) => {
 test('rejects a page containing an invalid document', async (t) => {
   t.mock.method(globalThis, 'fetch', async () =>
     Response.json({
-      items: [document({ status: 'unknown' })],
+      items: [listed({ status: 'unknown' })],
       next_cursor: null,
     }),
   );
-  await assert.rejects(listCompanyDocuments(), {
+  await assert.rejects(listLibraryDocuments(COMPANY), {
     name: 'DocumentsApiError',
     kind: 'invalid_response',
   });
@@ -615,7 +620,10 @@ test('passes the signal and preserves cancellation during fetch', async (t) => {
     controller.abort();
     throw aborted;
   });
-  await assert.rejects(listCompanyDocuments({}, controller.signal), (error) => error === aborted);
+  await assert.rejects(
+    listLibraryDocuments(COMPANY, {}, controller.signal),
+    (error) => error === aborted,
+  );
 });
 
 test('preserves cancellation while reading the response body', async (t) => {
@@ -628,7 +636,10 @@ test('preserves cancellation while reading the response body', async (t) => {
       throw aborted;
     },
   }));
-  await assert.rejects(listCompanyDocuments({}, controller.signal), (error) => error === aborted);
+  await assert.rejects(
+    listLibraryDocuments(COMPANY, {}, controller.signal),
+    (error) => error === aborted,
+  );
 });
 
 test('preserves the error kind and HTTP status with a safe message', () => {
@@ -665,6 +676,69 @@ function document(overrides = {}) {
   };
 }
 
+/** A row of GET /documents: a company document with its library (FE024-001). */
+function listed(overrides = {}) {
+  return document({ library: { type: 'company', project: null }, ...overrides });
+}
+
+const projectRef = { id: 'project-1', code: 'alpha', name: 'Alpha', archived: false };
+
+test('accepts library rows for the company library and for a project', () => {
+  assert.equal(isLibraryDocument(listed()), true);
+  assert.equal(
+    isLibraryDocument(listed({ library: { type: 'project', project: projectRef } })),
+    true,
+  );
+  assert.equal(
+    isLibraryDocument(
+      listed({ library: { type: 'project', project: { ...projectRef, archived: true } } }),
+    ),
+    true,
+  );
+});
+
+test('rejects a row whose library is missing or contradicts itself', () => {
+  const invalid = [
+    document(),
+    listed({ library: null }),
+    listed({ library: { type: 'company' } }),
+    listed({ library: { type: 'company', project: projectRef } }),
+    listed({ library: { type: 'project', project: null } }),
+    listed({ library: { type: 'project', project: { ...projectRef, code: '' } } }),
+    listed({ library: { type: 'project', project: { ...projectRef, archived: 'no' } } }),
+    listed({ library: { type: 'shared', project: null } }),
+  ];
+  invalid.forEach((value, index) => {
+    assert.equal(isLibraryDocument(value), false, `Invalid library fixture ${index}`);
+  });
+});
+
+test('lists a project library with its project ID and all without one', async (t) => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ items: [], next_cursor: null }),
+  );
+  await listLibraryDocuments({ type: 'project', projectId: 'project/1' }, { status: 'ready' });
+  await listLibraryDocuments({ type: 'all' });
+  const [projectUrl, allUrl] = fetchMock.mock.calls.map((call) => call.arguments[0]);
+  assert.equal(
+    projectUrl,
+    '/documents?library=project&project_id=project%2F1&limit=20&status=ready',
+  );
+  assert.equal(allUrl, '/documents?library=all&limit=20');
+});
+
+test('keeps project_not_found as a safe error code', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ detail: { code: 'project_not_found' } }, { status: 404 }),
+  );
+  await assert.rejects(listLibraryDocuments({ type: 'project', projectId: 'p' }), {
+    name: 'DocumentsApiError',
+    kind: 'http',
+    status: 404,
+    code: 'project_not_found',
+  });
+});
+
 test('accepts only the four document statuses', () => {
   for (const status of ['pending', 'running', 'ready', 'failed']) {
     assert.equal(isCompanyDocumentStatus(status), true, status);
@@ -688,6 +762,15 @@ test('accepts missing uploader information and a string error code', () => {
     isCompanyDocument(document({ status: 'failed', error_code: 'unsupported_content' })),
     true,
   );
+});
+
+test('accepts an older document with an empty original filename', () => {
+  assert.equal(isCompanyDocument(document({ original_filename: '' })), true);
+  assert.equal(
+    isLibraryDocumentsPage({ items: [listed({ original_filename: '' })], next_cursor: null }),
+    true,
+  );
+  assert.equal(isCompanyDocument(document({ original_filename: 42 })), false);
 });
 
 test('rejects invalid document fields', () => {
@@ -726,11 +809,8 @@ test('rejects a document when a required field is absent', () => {
 });
 
 test('accepts empty pages and pages with a next cursor', () => {
-  assert.equal(isCompanyDocumentsPage({ items: [], next_cursor: null }), true);
-  assert.equal(
-    isCompanyDocumentsPage({ items: [document()], next_cursor: 'next-page-token' }),
-    true,
-  );
+  assert.equal(isLibraryDocumentsPage({ items: [], next_cursor: null }), true);
+  assert.equal(isLibraryDocumentsPage({ items: [listed()], next_cursor: 'next-page-token' }), true);
 });
 
 test('rejects the whole page when its structure or a document is invalid', () => {
@@ -744,17 +824,17 @@ test('rejects the whole page when its structure or a document is invalid', () =>
     { items: [], next_cursor: 1 },
     { items: [] },
     { next_cursor: null },
-    { items: [document(), document({ status: 'unknown' })], next_cursor: null },
+    { items: [listed(), listed({ status: 'unknown' })], next_cursor: null },
   ];
   invalidValues.forEach((value, index) => {
-    assert.equal(isCompanyDocumentsPage(value), false, `Invalid page fixture ${index}`);
+    assert.equal(isLibraryDocumentsPage(value), false, `Invalid page fixture ${index}`);
   });
 });
 
 test('allows additional fields without requiring them', () => {
   assert.equal(
-    isCompanyDocumentsPage({
-      items: [document({ extra_field: 'ignored' })],
+    isLibraryDocumentsPage({
+      items: [listed({ extra_field: 'ignored' })],
       next_cursor: null,
       total: 1,
     }),

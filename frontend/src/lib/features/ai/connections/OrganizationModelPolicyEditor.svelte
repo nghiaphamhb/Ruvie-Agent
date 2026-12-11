@@ -263,7 +263,7 @@
     padding: 10px 12px;
     background: var(--paper);
     border: 1px solid var(--error);
-    border-radius: calc(var(--radius) / 2);
+    border-radius: 4px;
     color: var(--error);
     font-size: 13px;
     line-height: 1.5;
@@ -288,7 +288,7 @@
     padding: 8px 12px;
     box-sizing: border-box;
     border: 1px solid var(--border);
-    border-radius: calc(var(--radius) / 2);
+    border-radius: 4px;
     background: var(--paper);
     color: var(--ink);
     font-size: 14px;
@@ -300,7 +300,7 @@
     scrollbar-gutter: stable;
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
-    border-radius: 7px;
+    border-radius: 4px;
     min-width: 0;
   }
 
@@ -356,7 +356,7 @@
     gap: 12px;
     padding: calc(1.5 * var(--space));
     border: 1px solid var(--border);
-    border-radius: calc(var(--radius) / 2);
+    border-radius: 4px;
     background: var(--paper);
     min-width: 0;
     box-sizing: border-box;
@@ -396,7 +396,7 @@
     padding: 2px 8px;
     font-size: 11px;
     font-weight: 600;
-    border-radius: 9999px;
+    border-radius: 4px;
     background: var(--border);
     color: var(--muted);
     white-space: nowrap;
@@ -460,7 +460,7 @@
     font-size: 14px;
     color: var(--muted);
     background: var(--paper);
-    border-radius: calc(var(--radius) / 2);
+    border-radius: 4px;
   }
 
   .model-policy-editor {
@@ -488,7 +488,7 @@
     table-layout: fixed;
     border-collapse: collapse;
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 4px;
   }
   th {
     position: sticky;

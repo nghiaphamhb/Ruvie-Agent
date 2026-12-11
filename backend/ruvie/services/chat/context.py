@@ -265,7 +265,8 @@ class ChatContextBuilder:
                     raise ContextError('snapshot_changed')
                 if sources:
                     with self.session_factory() as db:
-                        verified = ConversationService(db).verified_context_sources(owner, set(sources))
+                        verified = ConversationService(db).verified_context_sources(
+                            owner, set(sources), accepted['conversation_id'])
                     if verified != set(sources):
                         raise ContextError('snapshot_changed')
 

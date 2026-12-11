@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { loadState } from './state-loader.mjs';
 
-const mod = await loadState('../src/lib/features/documents/company-documents-state.svelte.ts');
+const mod = await loadState('../src/lib/features/documents/documents-state.svelte.ts');
 
 test('company document limits match the upload and title contracts', () => {
   assert.equal(mod.MAX_COMPANY_DOCUMENT_BYTES, 26_214_400);
@@ -64,7 +64,7 @@ function createDraftState(t) {
   const fetchSpy = t.mock.method(globalThis, 'fetch', () => {
     assert.fail('Upload draft methods must not call fetch');
   });
-  const state = mod.createCompanyDocumentsState({ onexpired() {} });
+  const state = mod.createDocumentsState({ onexpired() {} });
   t.after(() => {
     state.dispose();
     assert.equal(fetchSpy.mock.callCount(), 0);

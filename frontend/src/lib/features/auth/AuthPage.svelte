@@ -143,7 +143,7 @@
     --ink: #073b65;
     --muted: #e5f2ff;
     --border: #c1d1e2;
-    --radius: 7px;
+    --radius: 4px;
     position: relative;
     isolation: isolate;
     flex-shrink: 0;
@@ -183,7 +183,7 @@
     place-items: center;
     padding: 12px 24px;
     overflow: hidden;
-    border-radius: 24px;
+    border-radius: 4px;
     background: #003565;
     box-shadow:
       22px 35px 91px #0000001a,
@@ -204,7 +204,7 @@
     width: min(100%, 424px);
     padding: 48px 64px;
     border: 1px solid rgba(195, 221, 255, 0.18);
-    border-radius: 22px;
+    border-radius: 4px;
     background: rgba(16, 70, 128, 0.4);
     backdrop-filter: blur(9px);
   }
@@ -284,7 +284,7 @@
     background: white;
     color: #073b65;
     border: 1px solid #bcbec0;
-    border-radius: 5px;
+    border-radius: 4px;
     font-size: 16px;
   }
   .auth-page :global(.auth-input[aria-invalid='true']) {
@@ -296,7 +296,7 @@
     margin-top: 16px;
     padding: 10px 12px;
     border: 0;
-    border-radius: 7px;
+    border-radius: 8px;
     background: #003465;
     color: white;
     font-weight: 650;

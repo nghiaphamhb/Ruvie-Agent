@@ -1,12 +1,34 @@
 /** Private history HTTP boundary. Never persist chat data in browser storage. */
 import type { Citation } from '../documents/citations/citation.ts';
+/** The project of a conversation; `null` for a general one or when it can no longer be opened. */
+export type ConversationProject = { id: string; name: string; archived: boolean };
 export type Conversation = {
   id: string;
   title: string;
   version: number;
   created_at: string;
   updated_at: string;
+  project?: ConversationProject | null;
 };
+/** Accept only a well-formed project; anything else is treated as no project. */
+export function isConversationProject(value: unknown): value is ConversationProject {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const project = value as Record<string, unknown>;
+  return (
+    typeof project.id === 'string' &&
+    project.id.length > 0 &&
+    typeof project.name === 'string' &&
+    project.name.length > 0 &&
+    typeof project.archived === 'boolean'
+  );
+}
+/** Errors that stop sending in a project conversation (BE024-010/011). */
+export const projectLockCodes = [
+  'project_access_required',
+  'project_not_found',
+  'project_archived',
+] as const;
+export type ProjectLockCode = (typeof projectLockCodes)[number];
 export type SavedTurn = {
   id: string;
   ordinal: number;

@@ -33,7 +33,7 @@
     max-width: 100%;
     margin: 16px 0;
     border: 1px solid var(--border);
-    border-radius: 14px;
+    border-radius: 4px;
     overflow: hidden;
     background: var(--paper);
   }

@@ -43,9 +43,14 @@ router = APIRouter(prefix='/conversations', tags=['conversations'], route_class=
 
 @router.get('')
 def list_conversations(limit: int = Query(30, ge=1, le=100), cursor: str | None = None,
+                       project_id: str | None = Query(None, min_length=1, max_length=36),
                        user: str = Depends(get_authenticated_user_id), db: Session = Depends(get_session)):
-    """GET /conversations returns owned metadata and an opaque next cursor."""
-    return ConversationService(db).list(user, limit=limit, cursor=cursor)
+    """GET /conversations[?project_id=] returns owned metadata and an opaque next cursor.
+
+    Each item has ``project: {id, name, archived} | null``; ``project_id`` keeps only
+    the caller's conversations in that project.
+    """
+    return ConversationService(db).list(user, limit=limit, cursor=cursor, project_id=project_id)
 
 @router.get('/{conversation_id}')
 def detail(conversation_id: UUID, limit: int = Query(50, ge=1, le=100), before: str | None = None,

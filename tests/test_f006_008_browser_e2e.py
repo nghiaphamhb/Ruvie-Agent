@@ -44,6 +44,15 @@ class F006008BrowserEndToEndTests(unittest.TestCase):
             uploaded = fixture._upload(csrf, project, title, content)
             self.assertEqual(uploaded.status_code, 202, uploaded.text)
             self.assertEqual(fixture._run_worker_once(), uploaded.json()["job_id"])
+        # BE024-010: each account chats in an empty conversation of its own project.
+        from uuid import uuid4
+        from ruvie.models.chat import ChatConversation
+        conversations = {"alpha": str(uuid4()), "beta": str(uuid4())}
+        with fixture.client.app.state.session_factory() as db:
+            for account, conversation_id in conversations.items():
+                db.add(ChatConversation(id=conversation_id, owner_user_id=account, title="Chat",
+                                        project_id=f"project-{account}"))
+            db.commit()
 
         with socket.socket() as reserved:
             reserved.bind(("127.0.0.1", 0))
@@ -70,6 +79,8 @@ class F006008BrowserEndToEndTests(unittest.TestCase):
                 "RUVIE_E2E_FRONTEND_PORT": str(frontend_port),
                 "RUVIE_E2E_PROVIDER_URL": fixture.settings.llm.base_url,
                 "RUVIE_E2E_PASSWORD": fixtures.TEST_PASSWORD,
+                "RUVIE_E2E_ALPHA_CONVERSATION": conversations["alpha"],
+                "RUVIE_E2E_BETA_CONVERSATION": conversations["beta"],
             }
             result = subprocess.run(
                 [self.node, "tests/llm-e2e.mjs"], cwd=ROOT / "frontend",

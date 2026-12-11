@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import { i18n } from '../../i18n/index.ts';
   import Icon from '../../shared/Icon.svelte';
-  import type { CompanyDocument } from './company-documents-api.ts';
+  import type { CompanyDocument, LibraryDocument } from './documents-api.ts';
 
   let {
     items,
@@ -15,18 +15,39 @@
     onretry,
     onloadmore,
     emptyAction,
+    showLibrary = false,
+    libraryHeader,
+    statusHeader,
+    keepHeader = false,
   }: {
-    items: CompanyDocument[];
+    // Rows of any library. The Library column is shown only when several libraries are mixed.
+    items: LibraryDocument[];
     loaded: boolean;
     loading: boolean;
     loadingMore: boolean;
-    error: 'load_failed' | null;
+    // project_unavailable is handled by the view (it changes library), so it shows no strip here.
+    error: 'load_failed' | 'project_unavailable' | null;
     filtered: boolean;
     hasMore: boolean;
     onretry: () => void;
     onloadmore: () => void;
     emptyAction?: Snippet;
+    showLibrary?: boolean;
+    /** Library column header, such as a filter menu; the plain column name otherwise. */
+    libraryHeader?: Snippet;
+    /** Status column header, such as a filter menu; the plain column name otherwise. */
+    statusHeader?: Snippet;
+    /**
+     * Keep the header row when no row matches, so filters in the header can still be
+     * changed. The view sets it while a header filter is active.
+     */
+    keepHeader?: boolean;
   } = $props();
+
+  const showTable = $derived(items.length > 0 || (keepHeader && loaded && !error));
+
+  // Column widths in percent: Title, (Library), Format, Status, Added, Uploader.
+  const widths = $derived(showLibrary ? [25, 17, 11, 17, 15, 15] : [34, 10, 20, 18, 18]);
 
   const dateFormatter = $derived(
     new Intl.DateTimeFormat($i18n.locale, {
@@ -54,7 +75,7 @@
   }
 </script>
 
-{#if error}
+{#if error === 'load_failed'}
   <div class="error" role="alert">
     <Icon name="alert" size={18} />
     <span>{$i18n.t('documents.listError')}</span>
@@ -68,21 +89,30 @@
   <p class="notice" class:idle={!(loading || loadingMore)} role="status">
     {#if loading || loadingMore}{$i18n.t('documents.loading')}{/if}
   </p>
-  {#if items.length}
+  {#if showTable}
     <table>
       <caption class="sr-only">{$i18n.t('documents.tableCaption')}</caption>
       <colgroup>
-        <col style="width: 34%" />
-        <col style="width: 10%" />
-        <col style="width: 20%" />
-        <col style="width: 18%" />
-        <col style="width: 18%" />
+        {#each widths as width, index (index)}
+          <col style="width: {width}%" />
+        {/each}
       </colgroup>
       <thead
         ><tr>
           <th scope="col">{$i18n.t('documents.columns.title')}</th>
+          {#if showLibrary}
+            <th scope="col"
+              >{#if libraryHeader}{@render libraryHeader()}{:else}{$i18n.t(
+                  'documents.columns.library',
+                )}{/if}</th
+            >
+          {/if}
           <th scope="col">{$i18n.t('documents.columns.format')}</th>
-          <th scope="col">{$i18n.t('documents.columns.status')}</th>
+          <th scope="col"
+            >{#if statusHeader}{@render statusHeader()}{:else}{$i18n.t(
+                'documents.columns.status',
+              )}{/if}</th
+          >
           <th scope="col">{$i18n.t('documents.columns.uploadedAt')}</th>
           <th scope="col">{$i18n.t('documents.columns.uploader')}</th>
         </tr></thead
@@ -95,6 +125,20 @@
                 ><Icon name="documents" size={18} /><span>{document.title}</span></span
               >
             </td>
+            {#if showLibrary}
+              <td>
+                {#if document.library.type === 'project'}
+                  <span class="library" title={document.library.project.name}>
+                    <span class="library-name">{document.library.project.name}</span>
+                    {#if document.library.project.archived}
+                      <span class="badge">{$i18n.t('documents.libraries.archived')}</span>
+                    {/if}
+                  </span>
+                {:else}
+                  {$i18n.t('documents.libraries.company')}
+                {/if}
+              </td>
+            {/if}
             <td>{format(document)}</td>
             <td>
               <span class="status" data-status={document.status}>
@@ -126,7 +170,8 @@
         {/each}
       </tbody>
     </table>
-  {:else if loaded && !loading && !error}
+  {/if}
+  {#if !items.length && loaded && !loading && !error}
     <p class="empty">{$i18n.t(filtered ? 'documents.noResults' : 'documents.empty')}</p>
     <!-- Only a truly empty library shows the caller's action, never a filtered empty result. -->
     {#if !filtered && emptyAction}{@render emptyAction()}{/if}
@@ -178,6 +223,16 @@
     font-size: 13px;
     font-weight: 500;
   }
+  /*
+   * Header filter buttons keep this page's 44px targets; the negative margin keeps the
+   * header row as tall as a plain header. nowrap keeps the chevron beside its label.
+   */
+  th :global(.column-filter) {
+    min-width: 44px;
+    min-height: 44px;
+    margin-block: -0.75rem;
+    white-space: nowrap;
+  }
   .title {
     display: flex;
     gap: 0.5rem;
@@ -224,6 +279,23 @@
     color: var(--muted);
     font-style: italic;
   }
+  .library {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+  }
+  .library-name {
+    min-width: 0;
+  }
+  .badge {
+    padding: 0 0.375rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+  }
   .error {
     display: flex;
     align-items: center;
@@ -268,7 +340,7 @@
     min-height: 44px;
     padding: 0 0.75rem;
     border: 0;
-    border-radius: 6px;
+    border-radius: 8px;
     background: transparent;
     color: var(--muted);
     font: inherit;

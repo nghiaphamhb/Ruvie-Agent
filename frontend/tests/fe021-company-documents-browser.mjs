@@ -44,6 +44,7 @@ const row = (id, title) => ({
   uploaded_at: '2026-12-06T09:00:00Z',
   uploader: { id: 'admin', display_name: 'Library Admin' },
   error_code: null,
+  library: { type: 'company', project: null },
 });
 try {
   browser = await chromium.launch({
@@ -87,7 +88,7 @@ try {
         });
       if (api === '/llm/connection')
         return json({ configured: false, configuration_version: 1, selected_model_id: 'one' });
-      if (api === '/documents/company') {
+      if (api === '/documents') {
         requests.push({
           query: url.searchParams.get('query'),
           status: url.searchParams.get('status'),
@@ -113,8 +114,9 @@ try {
     const section = page.locator('section[aria-labelledby="documents-heading"]');
     await page.getByRole('heading', { name: caption, exact: true }).waitFor();
     await section.locator('tbody tr').waitFor();
-    assert.equal(await section.locator('th').count(), 5);
-    assert.equal(await section.locator('td').nth(4).textContent(), 'Library Admin');
+    // FE024: Documents opens on "All", which adds the Library column after the title.
+    assert.equal(await section.locator('th').count(), 6);
+    assert.equal(await section.locator('td').nth(5).textContent(), 'Library Admin');
     assert.equal(await page.locator('.upload-form').count(), 0);
     const readerCatalog = JSON.parse(
       await readFile(
@@ -155,7 +157,18 @@ try {
     assert.equal(await clearFilters.count(), 1);
     assert.equal(await clearFilters.isEnabled(), true);
     await section.locator('tbody tr').waitFor();
-    await section.locator('select').selectOption('ready');
+    // Filters live in the column headers like the Users table, never in a select.
+    assert.equal(await section.locator('select').count(), 0);
+    await section
+      .getByRole('button', { name: readerCatalog['documents.columns.status'], exact: true })
+      .click();
+    await page
+      .getByRole('menuitemradio', { name: readerCatalog['upload.status.ready'], exact: true })
+      .click();
+    // The header now names the chosen status.
+    await section
+      .getByRole('button', { name: readerCatalog['upload.status.ready'], exact: true })
+      .waitFor();
     await section.locator('tbody tr').waitFor();
     assert.deepEqual(requests.at(-1), { query: 'VPN', status: 'ready', cursor: null });
     await section.locator('.pagination button').click();
@@ -176,7 +189,12 @@ try {
       .click();
     await section.locator('tbody tr').first().waitFor();
     assert.equal(await search.inputValue(), 'VPN');
-    assert.equal(await section.locator('select').inputValue(), 'ready');
+    assert.equal(
+      await section
+        .getByRole('button', { name: readerCatalog['upload.status.ready'], exact: true })
+        .count(),
+      1,
+    );
     assert.equal(await section.locator('tbody tr').count(), 2);
     assert.equal(requests.length, before);
     checks++;
@@ -200,10 +218,22 @@ try {
 
     await search.fill('nothing');
     await section.locator('.empty').waitFor();
+    // An active header filter keeps the header, so it can still be changed.
+    assert.equal(
+      await section
+        .getByRole('button', { name: readerCatalog['upload.status.ready'], exact: true })
+        .count(),
+      1,
+    );
     await clearFilters.click();
     await section.locator('tbody tr').waitFor();
     assert.equal(await search.inputValue(), '');
-    assert.equal(await section.locator('select').inputValue(), '');
+    assert.equal(
+      await section
+        .getByRole('button', { name: readerCatalog['documents.columns.status'], exact: true })
+        .count(),
+      1,
+    );
     assert.deepEqual(requests.at(-1), { query: null, status: null, cursor: null });
     assert.equal(await clearFilters.count(), 0);
     checks++;
@@ -389,7 +419,7 @@ try {
                 configuration_version: 1,
                 selected_model_id: 'one',
               });
-            if (api === '/documents/company' && request.method() === 'GET')
+            if (api === '/documents' && request.method() === 'GET')
               return json({
                 items: url.searchParams.get('query')
                   ? []
@@ -503,7 +533,7 @@ try {
           assert.equal(await drop.evaluate((element) => element === document.activeElement), true);
           assert.equal(
             await dialog.evaluate((element) => getComputedStyle(element).borderRadius),
-            '8px',
+            '4px',
           );
           if (viewport.width === 1366) {
             const box = await dialog.boundingBox();
@@ -797,8 +827,7 @@ try {
 
             const listGets = () =>
               requests.filter(
-                ({ method, url }) =>
-                  method === 'GET' && new URL(url).pathname === '/documents/company',
+                ({ method, url }) => method === 'GET' && new URL(url).pathname === '/documents',
               ).length;
             const posts = () =>
               requests.filter(

@@ -1,9 +1,21 @@
 import {
   historyRequest,
   HistoryError,
+  isConversationProject,
+  projectLockCodes,
   type Conversation,
+  type ConversationProject,
   type HistoryPage,
+  type ProjectLockCode,
 } from './conversation-api.ts';
+
+/** Why sending is blocked: removed/archived (403), project not openable (404), archived (409). */
+export type ChatReadOnlyReason = 'access' | 'unavailable' | 'archived';
+const readOnlyReasons: Record<ProjectLockCode, ChatReadOnlyReason> = {
+  project_access_required: 'access',
+  project_not_found: 'unavailable',
+  project_archived: 'archived',
+};
 import { message } from '../../i18n/messages.ts';
 import { ChatApiError, streamChat, safeContextFlags } from './chat-api.ts';
 import type { ChatTurn } from './chat-turn.ts';
@@ -39,6 +51,9 @@ export function createChatState(options: {
     listError = $state(false),
     olderCursor = $state<string | null>(null),
     listCursor = $state<string | null>(null);
+  // Project of the open (or about to be created) conversation, shown as a chip.
+  let project = $state<ConversationProject | null>(null),
+    readOnly = $state<ChatReadOnlyReason | null>(null);
   let listRequest: AbortController | null = null;
   let readSequence = 0,
     listSequence = 0,
@@ -92,6 +107,8 @@ export function createChatState(options: {
       busy = false;
       activeTurn = null;
       conversationId = id;
+      project = null;
+      readOnly = null;
     }
     loading = true;
     historyError = false;
@@ -104,6 +121,14 @@ export function createChatState(options: {
         readRequest.signal,
       );
       if (disposed || current !== readSequence) return;
+      if (!more) {
+        // `null` also covers a project the user can no longer open; that case is
+        // only known after the server refuses a turn (403).
+        project = isConversationProject(page.conversation.project)
+          ? page.conversation.project
+          : null;
+        readOnly = project?.archived ? 'archived' : null;
+      }
       const saved = page.turns.map(
         (turn) =>
           ({
@@ -203,6 +228,8 @@ export function createChatState(options: {
 
   async function send(turn: ChatTurn, modelId: string) {
     const current = ++sequence;
+    // A retry of a saved turn; a new question is not saved until `accepted`.
+    const saved = turn.serverId !== undefined;
     const controller = new AbortController();
     request = controller;
     activeTurn = turn;
@@ -252,6 +279,7 @@ export function createChatState(options: {
         {
           requestId: (turn.requestId ??= crypto.randomUUID()),
           conversationId,
+          projectId: conversationId ? null : (project?.id ?? null),
           turnId: turn.serverId,
           csrfToken: csrf,
         },
@@ -260,6 +288,24 @@ export function createChatState(options: {
       if (!owns()) return;
       if (error instanceof ChatApiError && error.code === 'auth_required') {
         options.onexpired();
+        return;
+      }
+      if (
+        error instanceof HistoryError &&
+        (projectLockCodes as readonly string[]).includes(error.code)
+      ) {
+        // The server recorded nothing. Make the conversation read-only and keep the
+        // user's words: a new question goes back to the input; a retry reloads history.
+        const reason = readOnlyReasons[error.code as ProjectLockCode];
+        if (saved && conversationId) {
+          const id = conversationId;
+          await open(id);
+          if (disposed || conversationId !== id) return;
+        } else {
+          turns = turns.filter((item) => item !== turn);
+          draft = turn.question;
+        }
+        readOnly = reason;
         return;
       }
       if (error instanceof HistoryError) {
@@ -305,7 +351,7 @@ export function createChatState(options: {
     event?.preventDefault();
     const catalog = options.getCatalog(),
       question = draft.trim();
-    if (disposed || busy || loading || options.isLocked() || !question) return;
+    if (disposed || busy || loading || readOnly || options.isLocked() || !question) return;
     if (!catalog || catalog.selection_required) {
       options.onMissingModel?.();
       return;
@@ -368,7 +414,7 @@ export function createChatState(options: {
     }
   }
   async function retry(id: number, replacementModelId?: string) {
-    if (disposed || busy || options.isLocked()) return;
+    if (disposed || busy || readOnly || options.isLocked()) return;
     const turn = turns.find((item) => item.id === id),
       catalog = options.getCatalog();
     if (!turn || !catalog || catalog.selection_required) return;
@@ -393,10 +439,17 @@ export function createChatState(options: {
     loading = false;
     olderCursor = null;
     conversationId = null;
+    project = null;
+    readOnly = null;
     historyError = false;
     ++sequence;
     turns = [];
     draft = '';
+  }
+  /** Prepare an empty chat whose first question creates a conversation in `target`. */
+  function startInProject(target: { id: string; name: string }) {
+    reset();
+    project = { id: target.id, name: target.name, archived: false };
   }
   function dispose() {
     disposed = true;
@@ -415,6 +468,13 @@ export function createChatState(options: {
     get conversations() {
       return conversations;
     },
+    get project() {
+      return project;
+    },
+    get readOnly() {
+      return readOnly;
+    },
+    startInProject,
     get loading() {
       return loading;
     },

@@ -524,7 +524,16 @@ class F005007EndToEndTests(unittest.TestCase):
             beta_job = session.get(IngestionJob, beta_upload.json()["job_id"])
             self.assertEqual(beta_job.state.value, "ready")
 
-        response = self.client.post("/chat", headers={"Origin": ORIGIN, "X-CSRF-Token": alpha_csrf}, json={"request_id": str(uuid4()), "message": "Where do I install the plugin?"})
+        # BE024-010: project documents are used only in a conversation of that project.
+        from ruvie.models.chat import ChatConversation
+        conversation_id = str(uuid4())
+        with self.client.app.state.session_factory() as session:
+            session.add(ChatConversation(id=conversation_id, owner_user_id="alpha", title="Chat",
+                                         project_id="project-alpha"))
+            session.commit()
+        response = self.client.post("/chat", headers={"Origin": ORIGIN, "X-CSRF-Token": alpha_csrf}, json={
+            "request_id": str(uuid4()), "message": "Where do I install the plugin?",
+            "conversation_id": conversation_id})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn("event: citations", response.text)
         self.assertIn("event: completed", response.text)

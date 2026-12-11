@@ -429,7 +429,7 @@
   button {
     min-height: 44px;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 8px;
     padding: 8px 12px;
     background: var(--surface);
     color: var(--ink);
@@ -473,7 +473,7 @@
     bottom: 14px;
     left: 50%;
     transform: translateX(-50%);
-    border-radius: 50%;
+    border-radius: 8px;
     box-shadow: 0 4px 16px #0004;
   }
   .jump-bottom:hover {
@@ -490,7 +490,7 @@
     overflow-y: auto;
     padding: 6px;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 4px;
     background: var(--surface);
     color: var(--ink);
     box-shadow: 0 8px 24px #0004;
@@ -519,7 +519,7 @@
     max-width: min(260px, calc(100vw - 16px));
     padding: 7px 10px;
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 4px;
     background: var(--surface);
     color: var(--ink);
     font-size: 12px;

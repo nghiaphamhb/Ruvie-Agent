@@ -270,7 +270,7 @@
       position-try-order: normal;
       padding: 4px;
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: 4px;
       background: var(--surface);
       color: var(--ink);
       box-shadow: 0 12px 28px #0004;

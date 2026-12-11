@@ -11,7 +11,7 @@ const { chromium } = require(process.env.RUVIE_PLAYWRIGHT_PATH);
 const root = path.resolve(fileURLToPath(new URL('../dist/', import.meta.url)));
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname;
-  if (/^\/(auth|projects|documents|llm|models|chat)(\/|$)/.test(pathname)) {
+  if (/^\/(auth|projects|documents|llm|models|chat|conversations)(\/|$)/.test(pathname)) {
     const upstream = proxyRequest(
       new URL(request.url, process.env.RUVIE_E2E_BACKEND_URL),
       {
@@ -96,8 +96,12 @@ try {
     await picker.waitFor();
     await page.waitForFunction(() => !document.querySelector('[aria-label="Chọn model"]').disabled);
   }
-  async function chat(title, forbidden) {
-    await showView('Chat');
+  async function chat(title, forbidden, conversationId) {
+    // BE024-010: project documents are cited only in a conversation of that project.
+    // Python seeds one empty project conversation per account; the UI opens it by URL.
+    await page.goto(`http://127.0.0.1:${server.address().port}/?conversation=${conversationId}`);
+    await picker.waitFor();
+    await page.waitForFunction(() => !document.querySelector('[aria-label="Chọn model"]').disabled);
     await page
       .getByLabel('Câu hỏi của bạn', { exact: true })
       .fill('Where do I install the plugin?');
@@ -115,8 +119,8 @@ try {
               const element = document.querySelector(selector);
               return {
                 selector,
-                height: element.getBoundingClientRect().height,
-                scrollHeight: element.scrollHeight,
+                height: element?.getBoundingClientRect().height,
+                scrollHeight: element?.scrollHeight,
               };
             },
           ),
@@ -139,7 +143,7 @@ try {
   await picker.click();
   await page.getByRole('option', { name: /^B b/ }).click();
   await page.locator('.workspace-toolbar').getByText('B', { exact: true }).waitFor();
-  await chat('Alpha guide', 'Beta guide');
+  await chat('Alpha guide', 'Beta guide', process.env.RUVIE_E2E_ALPHA_CONVERSATION);
   await page.reload();
   await page.locator('.workspace-toolbar').getByText('B', { exact: true }).waitFor();
   assert.equal(
@@ -151,7 +155,7 @@ try {
   assert.ok((await picker.innerText()).trim() === 'A', 'Beta must not inherit Alpha selection');
   await rejectPersonalConnection('beta-provider-key');
   await page.setViewportSize({ width: 1024, height: 600 });
-  await chat('Beta guide', 'Alpha guide');
+  await chat('Beta guide', 'Alpha guide', process.env.RUVIE_E2E_BETA_CONVERSATION);
   await logout();
   await login('alpha');
   await page.locator('.workspace-toolbar').getByText('B', { exact: true }).waitFor();
