@@ -5,6 +5,7 @@
   import CreateAccountForm from './CreateAccountForm.svelte';
   import EditUserModal from './EditUserModal.svelte';
   import SurfaceDialog from '../../shared/SurfaceDialog.svelte';
+  import Icon from '../../shared/Icon.svelte';
   import type { createAdminState } from './accounts-state.svelte.ts';
   import type { AccountSummary } from './accounts-api.ts';
   import type { AccountInput } from './accounts-form.ts';
@@ -278,6 +279,7 @@
     </h1>
     <label class="user-search">
       <span class="sr-only">{$i18n.t('admin.searchUsers')}</span>
+      <Icon name="search" size={18} />
       <input
         type="search"
         placeholder={$i18n.t('admin.searchUsers')}
@@ -286,19 +288,20 @@
       />
     </label>
     {#if search || role || activity}<button
-        class="clear-filters"
+        class="primary clear-filters"
         type="button"
-        onclick={clearFilters}>{$i18n.t('admin.clearFilters')}</button
+        onclick={clearFilters}
+        ><Icon name="close" size={16} />{$i18n.t('admin.clearFilters')}</button
       >{/if}
     <button
-      class="create-account"
+      class="primary create-account"
       bind:this={opener}
       type="button"
       disabled={adminState.formOpen ||
         adminState.busy ||
         Boolean(activityTarget) ||
         Boolean(editing)}
-      onclick={adminState.open}>{$i18n.t('admin.create')}</button
+      onclick={adminState.open}><Icon name="plus" size={18} />{$i18n.t('admin.create')}</button
     >
   </header>
   {#snippet creationFeedback()}
@@ -584,26 +587,27 @@
           </tbody>
         </table>
       </div>
-      <footer class="pagination">
-        <div>
-          <button
-            type="button"
-            disabled={page <= 1 || adminState.listLoading}
-            onclick={() => goToPage(page - 1)}>{$i18n.t('admin.previous')}</button
-          >
-          <span
-            >{$i18n.t('admin.pageOf', {
-              page,
-              pages: Math.max(1, Math.ceil(adminState.total / pageSize)),
-            })}</span
-          >
-          <button
-            type="button"
-            disabled={page * pageSize >= adminState.total || adminState.listLoading}
-            onclick={() => goToPage(page + 1)}>{$i18n.t('admin.next')}</button
-          >
-        </div>
-      </footer>
+      <!-- Paging controls appear only when the list spans more than one page. -->
+      {#if adminState.total > pageSize}<footer class="pagination">
+          <div>
+            <button
+              type="button"
+              disabled={page <= 1 || adminState.listLoading}
+              onclick={() => goToPage(page - 1)}>{$i18n.t('admin.previous')}</button
+            >
+            <span
+              >{$i18n.t('admin.pageOf', {
+                page,
+                pages: Math.max(1, Math.ceil(adminState.total / pageSize)),
+              })}</span
+            >
+            <button
+              type="button"
+              disabled={page * pageSize >= adminState.total || adminState.listLoading}
+              onclick={() => goToPage(page + 1)}>{$i18n.t('admin.next')}</button
+            >
+          </div>
+        </footer>{/if}
     {/if}
   </section>
 </section>
@@ -693,7 +697,7 @@
     gap: 5px;
     padding: 0;
     border: 0;
-    border-radius: 6px;
+    border-radius: 8px;
     background: transparent;
     color: var(--muted);
     font-weight: 600;
@@ -709,7 +713,7 @@
     padding: 4px;
     min-width: 200px;
     border: 1px solid color-mix(in srgb, var(--muted) 75%, var(--border));
-    border-radius: 6px;
+    border-radius: 4px;
     background: var(--surface);
     color: var(--ink);
     box-shadow: 0 8px 24px #0004;
@@ -721,7 +725,7 @@
     gap: 16px;
     width: 100%;
     border: 0;
-    border-radius: 3px;
+    border-radius: 8px;
     text-align: left;
     background: transparent;
   }
@@ -784,7 +788,7 @@
     transform: translate(-50%, -100%);
     max-width: min(260px, calc(100vw - 24px));
     padding: 8px 12px;
-    border-radius: 6px;
+    border-radius: 4px;
     background: #172b3a;
     color: #fff;
     font-size: 13px;
@@ -793,7 +797,8 @@
   }
   .accounts-panel {
     width: 100%;
-    padding: 1rem clamp(1rem, 3vw, 2rem);
+    /* Same inset as the Projects admin tab, so the toolbar does not jump between tabs. */
+    padding: 24px clamp(16px, 3vw, 32px);
     box-sizing: border-box;
     color: var(--ink);
     overflow-wrap: anywhere;
@@ -813,7 +818,7 @@
     color: var(--ink);
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 0.5rem;
+    border-radius: 8px;
     padding: 0.65rem 1rem;
     min-height: 44px;
     cursor: pointer;
@@ -852,12 +857,33 @@
   .accounts-panel :global(.create-account-dialog) {
     width: min(30rem, calc(100vw - 32px));
     max-height: min(90dvh, 48rem);
-    border-radius: 16px;
+    border-radius: 4px;
     box-shadow: 0 24px 80px rgb(0 0 0 / 35%);
   }
   .user-search {
-    flex: 0 1 28rem;
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
     min-width: 0;
+  }
+  .user-search :global(svg) {
+    position: absolute;
+    left: 12px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .user-search input {
+    padding-left: 38px;
+  }
+  .primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 16px;
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--surface);
   }
   header > button {
     flex: none;
@@ -874,7 +900,7 @@
     color: var(--ink);
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 0.5rem;
+    border-radius: 4px;
   }
   .table-scroll {
     width: 100%;
@@ -888,12 +914,13 @@
   }
   th,
   td {
-    padding: 0.75rem;
+    padding: 10px 12px;
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
   }
   th {
     color: var(--muted);
+    font-size: 13px;
     font-weight: 600;
   }
   th:nth-child(1) {

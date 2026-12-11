@@ -59,7 +59,7 @@
   min-width: 44px;
   min-height: 44px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
   color: var(--ink);
 }
@@ -82,7 +82,7 @@
   padding: 12px;
   background: var(--surface);
   color: var(--ink);
-  border-radius: 8px;
+  border-radius: 4px;
 }
 .workspace-shell .skip-link:focus {
   transform: none;
@@ -157,6 +157,26 @@
 .workspace-toolbar .chat-model-shortcut {
   margin-left: 0;
 }
+/* Project of the open chat (FE024-007); a label, not a control. */
+.workspace-toolbar .chat-project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 320px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workspace-toolbar .chat-project-chip svg {
+  flex: none;
+}
 
 /* Preferences apply to the signed-in workspace; each browser/account owns its choice. */
 .workspace-shell[data-theme='light'] {
@@ -217,4 +237,49 @@
   transition: none;
   user-select: none;
   cursor: col-resize;
+}
+
+/* History view: page margins like the project page, filter on the right (FE024-008). */
+.workspace-shell .history-page {
+  box-sizing: border-box;
+  max-width: 960px;
+  padding: 24px;
+}
+.workspace-shell .history-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.workspace-shell .history-header h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+}
+.workspace-shell .history-count {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+/* Shown while the admin chunk loads, or after it failed to load. */
+.workspace-shell .admin-area-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 24px;
+  color: var(--muted);
+}
+.workspace-shell .admin-area-status p {
+  margin: 0;
+}
+.workspace-shell .admin-area-status button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
 }

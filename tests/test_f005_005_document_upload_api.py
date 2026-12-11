@@ -73,7 +73,7 @@ class F005005ApiTests(unittest.TestCase):
         response = self.client.get("/projects", headers=self.headers())
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"items": [{"id": "project-a", "code": "alpha", "name": "Alpha"}]})
+        self.assertEqual(response.json(), {"items": [{"id": "project-a", "code": "alpha", "name": "Alpha", "archived": False}]})
 
 
 if __name__ == "__main__":

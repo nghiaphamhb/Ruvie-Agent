@@ -3,6 +3,9 @@
   import { i18n } from '../i18n/index.ts';
   import AccountsPanel from '../features/accounts/AccountsPanel.svelte';
   import { createAdminState } from '../features/accounts/accounts-state.svelte.ts';
+  import AdminProjectsPanel from '../features/projects/AdminProjectsPanel.svelte';
+  import { createAdminProjectsState } from '../features/projects/admin-projects-state.svelte.ts';
+  import type { AdminView } from './navigation.ts';
   let {
     csrfToken,
     actorUserId,
@@ -10,6 +13,8 @@
     onforbidden,
     view = 'admin-users',
     onselect = async () => {},
+    onprojectschanged = () => {},
+    onopenproject = () => {},
     settings,
     active = true,
   }: {
@@ -17,16 +22,30 @@
     actorUserId: string;
     onexpired: () => void;
     onforbidden: () => void;
-    view?: 'admin-users' | 'admin-settings';
-    onselect?: (view: 'admin-users' | 'admin-settings') => Promise<void>;
+    view?: AdminView;
+    onselect?: (view: AdminView) => Promise<void>;
+    /** Called after a project write, so the Projects owner reloads its list. */
+    onprojectschanged?: () => void;
+    /** Open the shared project page for one project. */
+    onopenproject?: (projectId: string) => void;
     settings?: Snippet;
     active?: boolean;
   } = $props();
   // The session owner mounts one page per actor; disposal invalidates all late responses.
   const state = untrack(() => createAdminState({ csrfToken, onexpired, onforbidden }));
   onDestroy(state.dispose);
+  const projectsAdmin = untrack(() =>
+    createAdminProjectsState({
+      csrfToken,
+      onexpired,
+      onforbidden,
+      onchanged: () => onprojectschanged(),
+    }),
+  );
+  onDestroy(projectsAdmin.dispose);
   const tabs = [
     { id: 'users', view: 'admin-users', label: 'admin.users' },
+    { id: 'projects', view: 'admin-projects', label: 'adminProjects.title' },
     { id: 'setting', view: 'admin-settings', label: 'admin.systemSettings' },
   ] as const;
   /** Select an admin view with the keyboard; the workspace revalidates access first. */
@@ -67,6 +86,18 @@
     hidden={view !== 'admin-users'}
   >
     {#if view === 'admin-users'}<AccountsPanel {state} {active} {actorUserId} />{/if}
+  </div>
+  <div
+    id="admin-panel-projects"
+    role="tabpanel"
+    aria-labelledby="admin-tab-projects"
+    hidden={view !== 'admin-projects'}
+  >
+    {#if view === 'admin-projects'}<AdminProjectsPanel
+        admin={projectsAdmin}
+        {active}
+        onopen={onopenproject}
+      />{/if}
   </div>
   <div
     id="admin-panel-setting"

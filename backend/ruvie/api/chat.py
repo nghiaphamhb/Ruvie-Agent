@@ -110,4 +110,4 @@ def chat(
     disconnected = Event()
     return _sse_response(service.start(user_id, body.message, str(body.request_id),
         body.model_id, str(body.conversation_id) if body.conversation_id else None,
-        disconnected=disconnected.is_set), disconnected)
+        project_id=body.project_id, disconnected=disconnected.is_set), disconnected)

@@ -153,3 +153,33 @@ Downgrading to `0019_document_access_simplify` rebuilds one revision per documen
 (revision ID = document ID, software `''` for project documents). Split documents
 stay separate, so a downgrade does not restore the original revision grouping;
 restore the backup if that grouping is needed.
+
+## BE024 project lifecycle migration
+
+Migration `0021_project_lifecycle` adds `projects.description`, `archived_at`,
+`deleted_at` (CHECK: purged only after archived), a unique index on `lower(code)` and
+the `blob_deletions` queue. Existing projects stay active with an empty description.
+
+- The upgrade stops with `cannot upgrade: project codes differ only by letter case`
+  when two codes match ignoring case. Rename one of them, then upgrade again.
+- The downgrade to `0020_document_single_revision` stops when any project is archived
+  or purged (`cannot downgrade: archived or purged projects exist`) or when blobs are
+  still queued (`cannot downgrade: blob deletions are still queued`). Restore archived
+  projects and let the worker empty the queue first. A purged project keeps its row,
+  so after the first purge only a backup restore returns to `0020`.
+- Run the worker after the upgrade: it deletes the blobs of purged projects in the
+  same loop as ingestion.
+
+## BE024 conversation project migration
+
+Migration `0022_conversation_project` adds `chat_conversations.project_id` (NULL,
+foreign key to `projects.id` with `RESTRICT`) and the index
+`ix_chat_owner_project_activity` (`owner_user_id`, `project_id`, `updated_at DESC`, `id DESC`).
+Existing conversations stay general (`project_id` NULL). It also replaces the unique key
+`projects_name_key` with `uq_projects_name_active` (`name` unique where `deleted_at IS NULL`),
+so a purged project frees its name; its code stays reserved.
+
+- The downgrade to `0021_project_lifecycle` stops when a conversation belongs to a
+  project (`cannot downgrade: project conversations exist`) or when a new project reuses
+  the name of a purged one (`cannot downgrade: a purged project shares its name`). Rename
+  that project first; project conversations can only be removed by purging their project.

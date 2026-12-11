@@ -6,6 +6,8 @@
   import ChatWelcome from './ChatWelcome.svelte';
   import ChatConversation from './ChatConversation.svelte';
   import ChatComposer from './ChatComposer.svelte';
+  import type { ChatReadOnlyReason } from './chat-state.svelte.ts';
+  import Icon from '../../shared/Icon.svelte';
   let {
     name,
     turns,
@@ -23,7 +25,10 @@
     hasOlder = false,
     olderLoading = false,
     onolder = async () => {},
+    readOnlyReason = null,
   }: {
+    /** Set when the server refuses new turns in this project conversation. */
+    readOnlyReason?: ChatReadOnlyReason | null;
     hasOlder?: boolean;
     olderLoading?: boolean;
     onolder?: () => Promise<void>;
@@ -69,10 +74,20 @@
       {hasOlder}
       {olderLoading}
       {onolder}
-      retryDisabled={modelLoading || (modelDisabled && !busy)}
+      retryDisabled={modelLoading || (modelDisabled && !busy) || readOnlyReason !== null}
     />{/if}
   <div class="chat-composer-wrap">
-    <ChatComposer {draft} {disabled} {busy} {onstop} {oninput} {onsubmit} />
+    {#if readOnlyReason}<p class="chat-read-only" role="status">
+        <Icon name="lock" />{$i18n.t(`chat.readOnly.${readOnlyReason}`)}
+      </p>{/if}
+    <ChatComposer
+      {draft}
+      disabled={disabled || readOnlyReason !== null}
+      {busy}
+      {onstop}
+      {oninput}
+      {onsubmit}
+    />
     <p class="chat-input-hint">{$i18n.t('chat.inputHint')}</p>
   </div>
   {#if turns.length === 0}
@@ -118,6 +133,22 @@
     width: min(100%, 900px);
     margin: 20px auto 0;
   }
+  .chat-read-only {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin: 0 0 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--soft);
+    color: var(--ink);
+    font-size: 14px;
+  }
+  .chat-read-only :global(svg) {
+    flex: none;
+    margin-top: 1px;
+  }
   .chat-suggestions {
     flex: none;
     width: min(100%, 900px);
@@ -155,7 +186,7 @@
     text-align: left;
     color: var(--ink);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 8px;
     background: var(--surface);
     font-size: 16px;
     line-height: 1.5;

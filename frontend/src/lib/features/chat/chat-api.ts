@@ -1,4 +1,4 @@
-import { HistoryError } from './conversation-api.ts';
+import { HistoryError, projectLockCodes } from './conversation-api.ts';
 import { message, type UiMessage } from '../../i18n/messages.ts';
 import { isCitation, type Citation } from '../documents/citations/citation.ts';
 
@@ -119,6 +119,8 @@ export async function streamChat(
   operation?: {
     requestId: string;
     conversationId?: string | null;
+    /** Project of a new conversation; never sent with an existing conversation. */
+    projectId?: string | null;
     turnId?: string;
     csrfToken: string;
   },
@@ -139,7 +141,11 @@ export async function streamChat(
             ? {}
             : {
                 message,
-                ...(operation?.conversationId ? { conversation_id: operation.conversationId } : {}),
+                ...(operation?.conversationId
+                  ? { conversation_id: operation.conversationId }
+                  : operation?.projectId
+                    ? { project_id: operation.projectId }
+                    : {}),
               }),
           request_id: operation?.requestId ?? crypto.randomUUID(),
           ...(modelId === undefined ? {} : { model_id: modelId }),
@@ -160,7 +166,14 @@ export async function streamChat(
     const data = await response.json().catch(() => null);
     throw new HistoryError(409, data?.detail?.code ?? 'generation_active', data?.detail ?? {});
   }
-  if (response.status === 404) throw new HistoryError(404, 'conversation_not_found');
+  if (response.status === 403 || response.status === 404) {
+    // Project access is checked by the server on every turn; keep its code so the
+    // conversation can become read-only instead of looking like a network failure.
+    const code = (await response.json().catch(() => null))?.detail?.code;
+    if ((projectLockCodes as readonly string[]).includes(code))
+      throw new HistoryError(response.status, code);
+    if (response.status === 404) throw new HistoryError(404, 'conversation_not_found');
+  }
   if (!response.ok)
     throw new ChatApiError(response.status === 503 ? 'history_unavailable' : 'network_error');
   if (!response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) {

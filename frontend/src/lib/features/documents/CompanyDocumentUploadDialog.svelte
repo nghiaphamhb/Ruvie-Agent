@@ -2,10 +2,10 @@
   import { i18n } from '../../i18n/index.ts';
   import SurfaceDialog from '../../shared/SurfaceDialog.svelte';
   import DocumentUploadPanel from './DocumentUploadPanel.svelte';
-  import type { createCompanyDocumentsState } from './company-documents-state.svelte.ts';
+  import type { createDocumentsState } from './documents-state.svelte.ts';
 
   // The caller mounts this dialog only for admins; the server still checks the role on upload.
-  let { documents }: { documents: ReturnType<typeof createCompanyDocumentsState> } = $props();
+  let { documents }: { documents: ReturnType<typeof createDocumentsState> } = $props();
 </script>
 
 <SurfaceDialog
@@ -24,7 +24,7 @@
   :global(dialog.company-upload-dialog) {
     width: min(500px, calc(100vw - 32px));
     padding: 0;
-    border-radius: 8px;
+    border-radius: 4px;
   }
   :global(dialog.company-upload-dialog > header) {
     min-height: 60px;
@@ -39,7 +39,7 @@
   :global(dialog.company-upload-dialog > header > button) {
     top: 8px;
     right: 8px;
-    border-radius: 6px;
+    border-radius: 8px;
     color: var(--muted);
     font-size: 24px;
     font-weight: 300;

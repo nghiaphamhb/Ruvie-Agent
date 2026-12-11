@@ -56,7 +56,7 @@ class CompanyStatusApiTests(unittest.TestCase):
         self.assertNotIn("Traceback", self.status("x").text)
 
     def test_status_matches_list_entry(self):
-        listed = {item["document_id"]: item["status"] for item in self.client.get("/documents/company").json()["items"]}
+        listed = {item["document_id"]: item["status"] for item in self.client.get("/documents?library=company").json()["items"]}
         for document_id, status in listed.items():
             self.assertEqual(self.status(document_id).json()["status"], status)
 

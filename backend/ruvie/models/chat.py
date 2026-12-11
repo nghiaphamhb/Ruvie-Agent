@@ -14,9 +14,16 @@ class ChatConversation(Base):
         CheckConstraint('length(trim(title)) BETWEEN 1 AND 120', name='ck_chat_title'),
         CheckConstraint('version > 0', name='ck_chat_version'),
         Index('ix_chat_owner_activity', 'owner_user_id', text('updated_at DESC'), text('id DESC')),
+        Index('ix_chat_owner_project_activity', 'owner_user_id', 'project_id',
+              text('updated_at DESC'), text('id DESC')),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     owner_user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    # The one project this conversation belongs to, fixed at creation; NULL = general
+    # (company library only). Purge deletes project conversations explicitly; RESTRICT
+    # only guards against deleting a project row, which never happens.
+    project_id: Mapped[str | None] = mapped_column(
+        ForeignKey('projects.id', ondelete='RESTRICT', name='fk_chat_conversations_project_id'))
     title: Mapped[str] = mapped_column(String(120), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default='1')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

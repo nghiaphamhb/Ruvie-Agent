@@ -272,9 +272,17 @@ class DocumentIngestionWorker:
         self.session.commit()
 
     def _fail(self, job_id: str, error: Exception) -> None:
-        """Rollback and remove partial chunks; store a safe error code and bounded retry state."""
+        """Rollback and remove partial chunks; store a safe error code and bounded retry state.
+
+        When the job no longer exists, its document was deleted during ingestion (a
+        project purge): the cascade already removed the job and any chunks, so there
+        is nothing to record and the worker continues with the next job.
+        """
         self.session.rollback()
         job = self.session.get(IngestionJob, job_id)
+        if job is None:
+            logger.info("ingestion job %s ended: document removed during ingestion", job_id)
+            return
         self.session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == job.document_id))  # Remove batches committed before the failure.
         failure = error if isinstance(error, _IngestionFailure) else _IngestionFailure(
             "network_configuration_pending" if isinstance(error, NetworkConfigurationPendingError)

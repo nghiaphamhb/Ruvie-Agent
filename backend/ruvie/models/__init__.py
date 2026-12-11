@@ -2,7 +2,7 @@
 
 from .base import Base
 from .auth import AuthSession, User
-from .projects import Membership, Project
+from .projects import BlobDeletion, Membership, Project
 from .documents import (
     MAX_DOCUMENT_BYTES,
     Document,
@@ -28,6 +28,7 @@ __all__ = [
     "UserLlmSettings",
     "OrganizationLlmSettings",
     "OrganizationEmbeddingSettings",
+    "BlobDeletion",
     "Membership",
     "Project",
     "Document",

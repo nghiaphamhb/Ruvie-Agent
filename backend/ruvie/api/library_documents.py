@@ -1,4 +1,7 @@
-"""Company document library HTTP boundary; upload rules live in the service."""
+"""Document library HTTP boundary: library list, company upload and status.
+
+List and upload rules live in the services.
+"""
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
@@ -13,18 +16,23 @@ from ruvie.config import Settings
 from ruvie.contracts.documents import (
     CompanyDocument,
     CompanyDocumentProcessingStatus,
-    CompanyDocumentsPage,
     CompanyDocumentUploader,
     CompanyDocumentUploadReceipt,
+    LibraryDocument,
+    LibraryDocumentsPage,
+    LibraryProject,
+    LibraryRef,
 )
-from ruvie.services.documents.company_library import (
+from ruvie.services.documents.library import (
     MAX_PAGE_SIZE,
     CompanyDocumentListService,
     CompanyLibraryRequestError,
+    LibraryDocumentListService,
+    LibraryProjectNotFound,
 )
 from ruvie.dependencies import get_authenticated_user_id, get_blob_store, get_session, get_settings
 from ruvie.services.accounts import AdminAccountService, AdminRequired, AuthenticationRequired
-from ruvie.services.documents.library_view import CompanyDocumentView
+from ruvie.services.documents.library_view import CompanyDocumentView, LibraryDocumentView
 from ruvie.services.documents.upload import (
     MAX_DOCUMENT_BYTES,
     DocumentUploadError,
@@ -59,6 +67,9 @@ class CompanyDocumentsRoute(APIRoute):
                 response = _error(403, "admin_required")
             except (DocumentUploadError, CompanyLibraryRequestError) as error:
                 response = _error(422, error.code)
+            except LibraryProjectNotFound:
+                # Missing, purged and not-open projects look the same.
+                response = _error(404, "project_not_found")
             except RequestValidationError:
                 response = _error(422, "validation_error")
             except HTTPException as error:
@@ -91,6 +102,18 @@ def to_company_document(view: CompanyDocumentView) -> CompanyDocument:
         uploaded_at=view.uploaded_at,
         uploader=uploader,
         error_code=view.error_code,
+    )
+
+
+def to_library_document(view: LibraryDocumentView) -> LibraryDocument:
+    """Serialize a library view to the public contract."""
+    project = None
+    if view.project is not None:
+        project = LibraryProject(id=view.project.id, code=view.project.code,
+                                 name=view.project.name, archived=view.project.archived)
+    return LibraryDocument(
+        **to_company_document(view.document).model_dump(),
+        library=LibraryRef(type=view.library_type, project=project),
     )
 
 
@@ -147,21 +170,28 @@ async def upload_company_document(
     return CompanyDocumentUploadReceipt(request_id=request_id or "", document=to_company_document(view))
 
 
-@router.get("/documents/company", response_model=CompanyDocumentsPage)
-def list_company_documents(
+@router.get("/documents", response_model=LibraryDocumentsPage)
+def list_library_documents(
+    library: str = Query("all"),
+    project_id: str | None = Query(None),
     query: str | None = Query(None),
     status: str | None = Query(None),
     cursor: str | None = Query(None),
     limit: int = Query(MAX_PAGE_SIZE),
     user_id: str = Depends(get_authenticated_user_id),
     session: Session = Depends(get_session),
-) -> CompanyDocumentsPage:
-    """GET ``query``, ``status``, ``cursor``, ``limit`` -> readable company documents, newest first."""
-    page = CompanyDocumentListService(session).list(
-        user_id, query=query, status=status, cursor=cursor, limit=limit
+) -> LibraryDocumentsPage:
+    """GET /documents?library=all|company|project&project_id=&query=&status=&cursor=&limit=.
+
+    Returns readable documents newest first, each with its library. ``library=project``
+    needs ``project_id``; a project the user may not open gives 404 ``project_not_found``.
+    """
+    page = LibraryDocumentListService(session).list(
+        user_id, library=library, project_id=project_id, query=query, status=status,
+        cursor=cursor, limit=limit,
     )
-    return CompanyDocumentsPage(
-        items=[to_company_document(view) for view in page.items], next_cursor=page.next_cursor
+    return LibraryDocumentsPage(
+        items=[to_library_document(view) for view in page.items], next_cursor=page.next_cursor
     )
 
 

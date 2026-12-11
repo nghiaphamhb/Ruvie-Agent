@@ -57,14 +57,25 @@ class RegistrationPostgresTests(unittest.TestCase):
         self.fixture._run_worker_once()
         document = uploaded.json()["document_id"]
         self.assertEqual(client.get("/auth/session").json(), response.json())
-        self.assertEqual(client.get("/projects").json(), {"items": []})
+        # The bootstrap admin has no membership but, as an administrator, sees every project.
+        visible = [item["code"] for item in client.get("/projects").json()["items"]]
+        self.assertEqual(visible, ["alpha", "beta"])
         retrieved = client.post("/documents/retrieve", headers={"Origin": fixtures.ORIGIN,
             "X-CSRF-Token": response.json()["csrf_token"]}, json={"query": "ALPHA_PRIVATE_GUIDE"})
         self.assertEqual(retrieved.status_code, 200, retrieved.text)
         self.assertIn("ALPHA_PRIVATE_GUIDE", retrieved.text)
         self.assertIn(document, retrieved.text)
+        user_id = response.json()["user"]["id"]
+        # BE024-010: the admin chats in a project-alpha conversation (no membership needed).
+        from ruvie.models.chat import ChatConversation
+        conversation_id = str(uuid4())
+        with self.fixture.client.app.state.session_factory() as db:
+            db.add(ChatConversation(id=conversation_id, owner_user_id=user_id, title="Chat",
+                                    project_id="project-alpha"))
+            db.commit()
         answer = client.post("/chat", headers={"Origin": fixtures.ORIGIN,
-            "X-CSRF-Token": response.json()["csrf_token"]}, json={"request_id": str(uuid4()), "message": "ALPHA_PRIVATE_GUIDE"})
+            "X-CSRF-Token": response.json()["csrf_token"]}, json={
+                "request_id": str(uuid4()), "message": "ALPHA_PRIVATE_GUIDE", "conversation_id": conversation_id})
         self.assertEqual(answer.status_code, 200, answer.text)
         self.assertIn(document, answer.text)
         messages = self.fixture.provider_state.chat_requests[-1][0]["messages"]

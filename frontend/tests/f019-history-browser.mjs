@@ -185,7 +185,7 @@ try {
     assert.equal(await pin.count(), 1);
     assert.equal(await pin.isDisabled(), true);
     assert.equal(await pin.locator('svg').count(), 1);
-    assert.equal(await row.evaluate((el) => getComputedStyle(el).borderRadius), '6px');
+    assert.equal(await row.evaluate((el) => getComputedStyle(el).borderRadius), '4px');
     assert.notEqual(
       await row.evaluate((el) => getComputedStyle(el).backgroundColor),
       'rgba(0, 0, 0, 0)',

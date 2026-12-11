@@ -78,7 +78,9 @@ class ChatModelTests(unittest.TestCase):
     def test_shared_credentials_keep_preferences_and_document_context_isolated(self):
         self.save()
         self.save("beta", "a")
-        first, second = self.chat(), self.chat("beta")
+        # BE024-010: project documents are cited only in a conversation of that project.
+        first = self.chat(conversation_id=self.fixture._conversation("alpha", "project-alpha"))
+        second = self.chat("beta", conversation_id=self.fixture._conversation("beta", "project-beta"))
         self.assertEqual([name for name, _ in fixtures.parse_events(first)], ["delta", "citations", "completed"])
         self.assertEqual(fixtures.parse_events(second)[0][1]["text"], "a")
         self.assertEqual([(url, key, body["model"]) for url, key, body in self.calls], [("https://server.test/v1/chat/completions", "Bearer server-key", "b"), ("https://server.test/v1/chat/completions", "Bearer server-key", "a")])
@@ -127,7 +129,8 @@ class ChatModelTests(unittest.TestCase):
         from ruvie.contracts.chat import ChatStreamEvent
         self.save()
         service = ChatService(self.embedder, self.settings, self.factory)
-        stream = service.start("alpha", "Install plugin", str(uuid4()))
+        stream = service.start("alpha", "Install plugin", str(uuid4()), None,
+                               self.fixture._conversation("alpha", "project-alpha"))
         with self.factory() as db:
             row = db.get(OrganizationLlmSettings, 1)
             row.base_url = "https://changed.test/v1"

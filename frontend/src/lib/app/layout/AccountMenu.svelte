@@ -179,7 +179,7 @@
     margin: 0;
     padding: 8px;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 4px;
     background: var(--surface);
     color: var(--ink);
     box-shadow: 0 12px 32px #0005;
@@ -192,7 +192,7 @@
     width: 100%;
     padding: 10px 12px;
     border: 0;
-    border-radius: 10px;
+    border-radius: 4px;
     background: transparent;
     color: inherit;
     text-align: left;

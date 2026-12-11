@@ -92,7 +92,7 @@
     background: var(--surface);
     color: var(--ink);
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 4px;
     font-size: 13px;
   }
   .hint:hover [role='tooltip']:not(.hidden),
@@ -139,7 +139,7 @@
     background: var(--paper);
     color: var(--ink);
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 4px;
   }
   input:focus-visible {
     outline: 2px solid var(--accent);
@@ -151,7 +151,7 @@
     scrollbar-gutter: stable;
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
-    border-radius: 7px;
+    border-radius: 4px;
     min-width: 0;
   }
 

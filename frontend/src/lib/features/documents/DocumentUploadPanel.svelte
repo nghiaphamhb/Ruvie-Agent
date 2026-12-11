@@ -1,10 +1,10 @@
 <script lang="ts">
   import { i18n, formatFileSize } from '../../i18n/index.ts';
   import Icon from '../../shared/Icon.svelte';
-  import type { createCompanyDocumentsState } from './company-documents-state.svelte.ts';
+  import type { createDocumentsState } from './documents-state.svelte.ts';
 
   // The Documents owner keeps the draft, so closing the dialog does not lose it.
-  let { documents }: { documents: ReturnType<typeof createCompanyDocumentsState> } = $props();
+  let { documents }: { documents: ReturnType<typeof createDocumentsState> } = $props();
   let fileInput: HTMLInputElement;
   let dragging = $state(false);
   // While the request runs, every control that could change or close the draft is locked.
@@ -203,7 +203,7 @@
     gap: 0.75rem;
     padding: 0 0 0 0.75rem;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     color: var(--muted);
   }
   .file-meta {

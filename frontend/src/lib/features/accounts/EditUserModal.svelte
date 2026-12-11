@@ -256,7 +256,7 @@
     overflow-y: auto;
     padding: 24px;
     border: 1px solid var(--border);
-    border-radius: 16px;
+    border-radius: 4px;
     background: var(--surface);
     color: var(--ink);
     box-shadow: 0 24px 80px rgb(0 0 0 / 35%);
@@ -282,7 +282,7 @@
     min-width: 44px;
     min-height: 44px;
     border: 1px solid var(--border);
-    border-radius: 0.65rem;
+    border-radius: 8px;
     background: var(--surface);
     cursor: pointer;
   }
@@ -351,7 +351,7 @@
     min-height: 44px;
     padding: 0.65rem 0.75rem;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 4px;
     background: transparent;
   }
   .password-field {
@@ -414,7 +414,7 @@
       position-try-order: normal;
       padding: 4px;
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: 4px;
       background: var(--surface);
       color: var(--ink);
       box-shadow: 0 12px 28px #0004;

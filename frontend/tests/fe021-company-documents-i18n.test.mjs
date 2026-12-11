@@ -74,7 +74,8 @@ test('document literal and dynamic translation keys exist in every locale', asyn
   ]);
   for (const name of [
     'DocumentsView',
-    'CompanyDocumentsTable',
+    'DocumentsTable',
+    'LibraryTree',
     'DocumentUploadPanel',
     'CompanyDocumentUploadDialog',
   ]) {

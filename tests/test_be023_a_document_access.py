@@ -138,6 +138,8 @@ class DocumentAccessPostgresTests(unittest.TestCase):
             db.commit()
         self.assertEqual(caught.exception.orig.sqlstate, "23505")
         self.assertEqual(self.snapshot(), expected)
+        # The current predicate needs the head schema (project lifecycle columns since 0021).
+        self.migrate("upgrade", "head")
         with self.factory() as db:
             self.assertEqual(self.readable(db, "alpha"), {"company", "alpha-doc"})
 

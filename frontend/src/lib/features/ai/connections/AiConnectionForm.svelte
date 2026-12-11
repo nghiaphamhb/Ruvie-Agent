@@ -529,7 +529,7 @@
     min-height: 44px;
     padding: 8px 40px 8px 12px;
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 4px;
     appearance: none;
     background: var(--surface);
     color: var(--ink);
@@ -599,7 +599,7 @@
     z-index: 50;
     padding: 16px;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 4px;
     background: var(--surface);
     color: var(--ink);
     box-shadow: 0 8px 24px #0004;
@@ -625,7 +625,7 @@
     margin: 0;
     padding: 6px;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 4px;
     background: var(--surface);
     color: var(--ink);
     box-shadow: 0 10px 28px #0005;
@@ -695,7 +695,7 @@
     min-height: 44px;
     padding: 8px 12px;
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: 8px;
     background: var(--surface);
     color: var(--ink);
   }
@@ -728,7 +728,7 @@
     width: min(calc(100% - 32px), 760px);
     padding: 24px;
     margin: 16px auto;
-    border-radius: 12px;
+    border-radius: 4px;
   }
   .form-header {
     display: flex;
@@ -748,7 +748,7 @@
   }
   .reload {
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 8px;
     background: var(--soft);
     color: var(--ink);
     white-space: nowrap;
@@ -785,7 +785,7 @@
   input {
     border: 1px solid var(--border);
     background: var(--paper);
-    border-radius: 7px;
+    border-radius: 4px;
     padding: 10px 12px;
   }
   .key-field {
@@ -809,7 +809,7 @@
     width: auto;
     min-width: 130px;
     margin: 0;
-    border-radius: 7px;
+    border-radius: 8px;
   }
   .hint-wrap {
     order: 3;
@@ -892,7 +892,7 @@
   }
   .primary {
     font-weight: 600;
-    border-radius: 7px;
+    border-radius: 8px;
   }
   .primary:disabled {
     background: var(--soft);

@@ -121,6 +121,16 @@ class ChatTests(unittest.TestCase):
                           text=f"{name}-private-text", vector=[0.0] * 1024)
             session.commit()
 
+    def _conversation(self, owner: str, project_id: str) -> str:
+        """Create an empty project conversation; BE024-010 scopes retrieval to its project."""
+        from ruvie.models.chat import ChatConversation
+        conversation_id = str(uuid4())
+        with Session(self.engine) as session:
+            session.add(ChatConversation(id=conversation_id, owner_user_id=owner, title="Chat",
+                                         project_id=project_id))
+            session.commit()
+        return conversation_id
+
     def _client(self, embedder=None, llm=None) -> TestClient:
         self.assertIsNotNone(importlib.util.find_spec("ruvie.api.chat"))
         from ruvie.api.chat import router
@@ -156,7 +166,8 @@ class ChatTests(unittest.TestCase):
         llm = CapturingLlm()
         service = ChatService(FakeEmbedder(), SimpleNamespace(), self.session_factory)
         with patch("ruvie.services.ai.llm.LlmConnectionService.resolve_chat_adapter", return_value=llm):
-            events = list(service.start("alpha", "Install plugin", str(uuid4())))
+            events = list(service.start("alpha", "Install plugin", str(uuid4()), None,
+                                        self._conversation("alpha", "project-alpha")))
 
         citations = next(event.data["citations"] for event in events if event.event == "citations")
         self.assertEqual([citation["chunk_id"] for citation in citations], ["chunk-alpha"])
@@ -170,7 +181,9 @@ class ChatTests(unittest.TestCase):
     def test_http_streams_deltas_then_authorized_citation_then_completed(self) -> None:
         llm = CapturingLlm()
         with self._client(FakeEmbedder(), llm) as client:
-            response = client.post("/chat", json={"message": "  Install plugin  "}, headers={"x-test-user": "alpha"})
+            response = client.post("/chat", json={"message": "  Install plugin  ",
+                                                  "conversation_id": self._conversation("alpha", "project-alpha")},
+                                   headers={"x-test-user": "alpha"})
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.headers["content-type"].startswith("text/event-stream"))
@@ -186,7 +199,9 @@ class ChatTests(unittest.TestCase):
     def test_beta_chat_excludes_alpha_and_preserves_citation_provenance(self) -> None:
         llm = CapturingLlm(["Beta answer"])
         with self._client(FakeEmbedder(), llm) as client:
-            response = client.post("/chat", json={"message": "Install plugin"}, headers={"x-test-user": "beta"})
+            response = client.post("/chat", json={"message": "Install plugin",
+                                                  "conversation_id": self._conversation("beta", "project-beta")},
+                                   headers={"x-test-user": "beta"})
 
         self.assertEqual(response.status_code, 200)
         events = parse_events(response)
@@ -208,22 +223,26 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("alpha-private-text", response.text)
 
     def test_joining_project_allows_its_documents(self) -> None:
-        with Session(self.engine) as session:
-            session.add(Membership(id="alpha-joins-beta", user_id="alpha", project_id="project-beta"))
-            session.commit()
-
+        # BE024-010: a conversation uses one project; alpha's conversation in Beta needs membership.
+        conversation_id = self._conversation("alpha", "project-beta")
         llm = CapturingLlm(["Granted answer"])
         with self._client(FakeEmbedder(), llm) as client:
-            response = client.post("/chat", json={"message": "Install plugin"}, headers={"x-test-user": "alpha"})
+            denied = client.post("/chat", json={"message": "Install plugin", "conversation_id": conversation_id},
+                                 headers={"x-test-user": "alpha"})
+            self.assertEqual(denied.status_code, 403)
+            self.assertEqual(denied.json(), {"detail": {"code": "project_access_required"}})
+            with Session(self.engine) as session:
+                session.add(Membership(id="alpha-joins-beta", user_id="alpha", project_id="project-beta"))
+                session.commit()
+            response = client.post("/chat", json={"message": "Install plugin", "conversation_id": conversation_id},
+                                   headers={"x-test-user": "alpha"})
 
         events = parse_events(response)
         self.assertEqual([name for name, _ in events], ["delta", "citations", "completed"])
-        self.assertEqual(
-            {citation["document_id"] for citation in events[1][1]["citations"]},
-            {"document-alpha", "document-beta"},
-        )
-        self.assertIn("alpha-private-text", str(llm.messages))
+        # Only the conversation's project: alpha's own project stays out of this conversation.
+        self.assertEqual({citation["document_id"] for citation in events[1][1]["citations"]}, {"document-beta"})
         self.assertIn("beta-private-text", str(llm.messages))
+        self.assertNotIn("alpha-private-text", str(llm.messages))
 
     def test_rejects_missing_identity_and_client_scope_fields(self) -> None:
         with self._client(FakeEmbedder(), CapturingLlm()) as client:
@@ -232,7 +251,10 @@ class ChatTests(unittest.TestCase):
             blank = client.post("/chat", json={"message": "   "}, headers={"x-test-user": "alpha"})
 
         self.assertEqual(unauthenticated.status_code, 401)
-        self.assertEqual(injected.status_code, 422)
+        # BE024-011: project_id only chooses a new conversation's project and is checked
+        # by the server; alpha cannot open project-beta, so nothing is recorded.
+        self.assertEqual(injected.status_code, 404)
+        self.assertEqual(injected.json(), {"detail": {"code": "project_not_found"}})
         self.assertEqual(blank.status_code, 422)
         with Session(self.engine) as session:
             self.assertEqual(list(session.scalars(select(AuditEvent))), [])
@@ -242,7 +264,6 @@ class ChatTests(unittest.TestCase):
         llm = CapturingLlm()
         injected_fields = {
             "user_id": "beta",
-            "project_id": "project-beta",
             "document_id": "document-beta",
             "document_ids": ["document-beta"],
             "authorized_scope": {"project_id": "project-beta"},
@@ -257,6 +278,10 @@ class ChatTests(unittest.TestCase):
                         "/chat", json={"message": "Install plugin", field: value}, headers={"x-test-user": "alpha"}
                     )
                     self.assertEqual(response.status_code, 422)
+            # BE024-011: project_id is accepted as a target but never as authorization.
+            foreign = client.post("/chat", json={"message": "Install plugin", "project_id": "project-beta"},
+                                  headers={"x-test-user": "alpha"})
+            self.assertEqual(foreign.status_code, 404)
             self.assertEqual(client.post("/chat", json={}, headers={"x-test-user": "alpha"}).status_code, 422)
 
         self.assertEqual(embedder.queries, [])

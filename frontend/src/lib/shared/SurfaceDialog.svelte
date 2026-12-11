@@ -113,7 +113,7 @@
     padding: 24px;
     overflow: auto;
     border: 1px solid var(--border);
-    border-radius: 16px;
+    border-radius: 4px;
     background: var(--surface);
     color: var(--ink);
   }

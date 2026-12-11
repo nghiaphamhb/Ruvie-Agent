@@ -52,7 +52,7 @@
     background: var(--surface);
     color: var(--ink);
     border: 1px solid var(--border);
-    border-radius: 16px;
+    border-radius: 4px;
     box-shadow: 0 12px 32px #0005;
   }
   header {

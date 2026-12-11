@@ -132,7 +132,8 @@ try {
         csrf_token: 'csrf',
       });
     if (pathname === '/auth/logout') return route.fulfill({ status: 204 });
-    if (pathname === '/projects') return json({ items: [{ id: 'p', name: 'Project', code: 'P' }] });
+    if (pathname === '/projects')
+      return json({ items: [{ id: 'p', name: 'Project', code: 'P', archived: false }] });
     if (pathname === '/models') return json(catalog);
     if (pathname === '/llm/connection')
       return json({

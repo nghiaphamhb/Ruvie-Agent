@@ -15,7 +15,7 @@ from ruvie.services.ai.llm import LlmConnectionService, LlmNotConfiguredError, L
 from ruvie.services.ai.secrets import LlmSecretError
 from ruvie.services.ai.embedding import EmbeddingConnectionService, EmbeddingUnavailableError
 from ruvie.services.chat.context import ContextError
-from ruvie.services.documents.retrieval import AuthorizedRetrievalService, RetrievalHit
+from ruvie.services.documents.retrieval import AuthorizedRetrievalService, AuthorizedScope, RetrievalHit
 
 
 class ProviderUnavailableError(Exception):
@@ -63,8 +63,12 @@ class ChatService:
             raise ProviderUnavailableError from error
         return llm
 
-    def retrieve(self, user_id: str, message: str, *, timeout=None, heartbeat=None) -> list[RetrievalHit]:
-        """Embed only the current question and obtain database-authorized context."""
+    def retrieve(self, user_id: str, message: str, *, timeout=None, heartbeat=None,
+                 scope: AuthorizedScope | None = None) -> list[RetrievalHit]:
+        """Embed only the current question and obtain database-authorized context.
+
+        ``scope`` is the conversation scope built by the server; chat always passes it.
+        """
         try:
             embedder = self.embedder
             if embedder is None:
@@ -81,7 +85,7 @@ class ChatService:
         except (httpx.HTTPError, ValueError, LlmSecretError, ProxyUnavailableError, NetworkConfigurationPendingError) as error:
             raise EmbeddingUnavailableError("embedding_provider_unavailable") from error
         with self.session_factory() as session:
-            hits = AuthorizedRetrievalService(session).retrieve(user_id, vector)
+            hits = AuthorizedRetrievalService(session).retrieve(user_id, vector, scope=scope)
         return hits
 
 
@@ -116,18 +120,33 @@ class ChatService:
 
     def start(self, user_id: str, message: str | None, request_id: str,
               model_id: str | None = None, conversation_id: str | None = None,
-              turn_id: str | None = None, *, disconnected: Callable[[], bool] | None = None) -> Iterator[ChatStreamEvent]:
-        """Validate model and commit admission before returning an SSE iterator."""
+              turn_id: str | None = None, *, project_id: str | None = None,
+              disconnected: Callable[[], bool] | None = None) -> Iterator[ChatStreamEvent]:
+        """Validate model and commit admission before returning an SSE iterator.
+
+        ``project_id`` places a new conversation in that project; it is ignored by
+        the contract for an existing conversation. Project access is checked before
+        anything is recorded.
+        """
         from ruvie.services.chat.conversations import ConversationService, ConversationError
         from ruvie.models.chat import ChatTurn
         from sqlalchemy import select
         import hashlib
         import json
-        fingerprint = hashlib.sha256(json.dumps([conversation_id, turn_id, None if turn_id else message, model_id], ensure_ascii=False).encode()).hexdigest()
+        operation = [conversation_id, turn_id, None if turn_id else message, model_id]
+        if project_id is not None:
+            # Same request ID with another project is a different operation (409 request_conflict).
+            operation.append(project_id)
+        fingerprint = hashlib.sha256(json.dumps(operation, ensure_ascii=False).encode()).hexdigest()
         with self.session_factory() as db:
             history = ConversationService(db)
+            if project_id is not None and not conversation_id:
+                # 404 project_not_found or 409 project_archived before anything is recorded.
+                history.require_project_for_new_chat(user_id, project_id)
             if conversation_id:
-                history.owned(user_id, conversation_id)
+                # Checked again on every turn: a removed member or an archived project
+                # gets 403 project_access_required before anything is recorded.
+                history.require_chat_access(user_id, conversation_id)
             history.recorded(user_id, request_id, fingerprint)
         if conversation_id:
             with self.session_factory() as db:
@@ -141,14 +160,22 @@ class ChatService:
         llm = self.resolve_model(user_id, model_id)
         with self.session_factory() as db:
             accepted = ConversationService(db).accept(user_id, request_id, None if turn_id else message,
-                llm.provider.model, conversation_id, turn_id, fingerprint=fingerprint)
+                llm.provider.model, conversation_id, turn_id, fingerprint=fingerprint,
+                project_id=None if conversation_id else project_id)
         return self._durable_stream(user_id, message, llm, accepted, disconnected)
 
     def _durable_stream(self, user_id: str, message: str, llm: LlmAdapter,
                         accepted: dict, disconnected: Callable[[], bool] | None = None) -> Iterator[ChatStreamEvent]:
         """Commit provenance and buffered output before publishing each corresponding event."""
         from time import monotonic
+        from sqlalchemy import select
+        from ruvie.models.chat import ChatConversation
         from ruvie.services.chat.conversations import ConversationService
+        # The library scope comes from the stored conversation, never from the request.
+        with self.session_factory() as db:
+            project_id = db.scalar(select(ChatConversation.project_id).where(
+                ChatConversation.id == accepted['conversation_id'], ChatConversation.owner_user_id == user_id))
+        scope = AuthorizedScope.for_conversation(user_id, project_id)
         buffer = ''
         terminal = False
         source = None
@@ -179,7 +206,8 @@ class ChatService:
             while True:
                 yield ChatStreamEvent('context', {'phase': 'preparing', 'flags': []})
                 context = builder.prepare(user_id, accepted, message, llm,
-                    lambda query, timeout, heartbeat: self.retrieve(user_id, query, timeout=timeout, heartbeat=heartbeat),
+                    lambda query, timeout, heartbeat: self.retrieve(user_id, query, timeout=timeout,
+                                                                   heartbeat=heartbeat, scope=scope),
                     lambda: save())
                 yield ChatStreamEvent('context', {'phase': 'ready', 'flags': context.metadata['flags']})
                 if not save():
@@ -189,7 +217,7 @@ class ChatService:
                     latest = history.context_snapshot(user_id, accepted['conversation_id'],
                         context.metadata['target_ordinal'], policy.version, recent_limit=0)
                     changed = latest.fingerprint != context.metadata['fingerprint'] or history.verified_context_sources(
-                        user_id, set(context.sources)) != set(context.sources)
+                        user_id, set(context.sources), accepted['conversation_id']) != set(context.sources)
                 if changed:
                     builder.request_rebuild()
                     continue

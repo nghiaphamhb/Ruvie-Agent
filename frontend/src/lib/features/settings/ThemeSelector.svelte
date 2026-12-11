@@ -66,7 +66,7 @@
     padding: 4px;
     background: var(--paper);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 4px;
   }
   label {
     position: relative;

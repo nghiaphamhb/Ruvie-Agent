@@ -23,14 +23,38 @@ export type CompanyDocumentProcessingStatus = {
   error_code: string | null;
 };
 
-export type CompanyDocumentsQuery = {
+/** Project of a project-library document; the server sends it only with a readable document. */
+export type LibraryProject = {
+  id: string;
+  code: string;
+  name: string;
+  archived: boolean;
+};
+
+/** Where a document lives: the company library (project is null) or one project. */
+export type LibraryRef =
+  { type: 'company'; project: null } | { type: 'project'; project: LibraryProject };
+
+/** One row of GET /documents: the company document fields plus its library. */
+export type LibraryDocument = CompanyDocument & { library: LibraryRef };
+
+/**
+ * Library to list. It only narrows what the user may read; the server checks access,
+ * and the project ID only selects the library.
+ */
+export type LibrarySelection =
+  { type: 'all' } | { type: 'company' } | { type: 'project'; projectId: string };
+
+export type LibraryDocumentsQuery = {
   query?: string;
   status?: CompanyDocumentStatus;
   cursor?: string;
+  /** Page size from 1 to 20; defaults to 20. */
+  limit?: number;
 };
 
-export type CompanyDocumentsPage = {
-  items: CompanyDocument[];
+export type LibraryDocumentsPage = {
+  items: LibraryDocument[];
   next_cursor: string | null;
 };
 
@@ -86,6 +110,8 @@ const safeHttpErrorCodes = [
   'file_too_large',
   'file_type_unsupported',
   'validation_error',
+  // The project library is missing, purged, archived for a member or not the user's.
+  'project_not_found',
 ];
 
 async function readDocumentsHttpError(
@@ -123,7 +149,8 @@ export function isCompanyDocument(value: unknown): value is CompanyDocument {
   return (
     isNonEmptyString(value.document_id) &&
     isNonEmptyString(value.title) &&
-    isNonEmptyString(value.original_filename) &&
+    // Older project documents may have an empty filename; the UI never shows it.
+    typeof value.original_filename === 'string' &&
     isNonEmptyString(value.mime_type) &&
     typeof value.size_bytes === 'number' &&
     Number.isSafeInteger(value.size_bytes) &&
@@ -150,12 +177,33 @@ export function isCompanyDocumentProcessingStatus(
   );
 }
 
-export function isCompanyDocumentsPage(value: unknown): value is CompanyDocumentsPage {
+function isLibraryProject(value: unknown): value is LibraryProject {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.id) &&
+    isNonEmptyString(value.code) &&
+    isNonEmptyString(value.name) &&
+    typeof value.archived === 'boolean'
+  );
+}
+
+/** A company document never names a project; a project document always does. */
+function isLibraryRef(value: unknown): value is LibraryRef {
+  if (!isRecord(value)) return false;
+  if (value.type === 'company') return value.project === null;
+  return value.type === 'project' && isLibraryProject(value.project);
+}
+
+export function isLibraryDocument(value: unknown): value is LibraryDocument {
+  return isCompanyDocument(value) && isLibraryRef((value as Record<string, unknown>).library);
+}
+
+export function isLibraryDocumentsPage(value: unknown): value is LibraryDocumentsPage {
   if (!isRecord(value)) return false;
 
   return (
     Array.isArray(value.items) &&
-    value.items.every(isCompanyDocument) &&
+    value.items.every(isLibraryDocument) &&
     (value.next_cursor === null || isNonEmptyString(value.next_cursor))
   );
 }
@@ -245,11 +293,21 @@ export async function getCompanyDocumentProcessingStatus(
   return result;
 }
 
-export async function listCompanyDocuments(
-  query: CompanyDocumentsQuery = {},
+/**
+ * List one page of readable documents: GET /documents?library=…&limit=1..20 (default 20).
+ *
+ * `library` is always sent; `project_id` only for a project library. A project the
+ * user cannot open answers 404 `project_not_found` (DocumentsApiError with that code).
+ */
+export async function listLibraryDocuments(
+  library: LibrarySelection,
+  query: LibraryDocumentsQuery = {},
   signal?: AbortSignal,
-): Promise<CompanyDocumentsPage> {
-  const params = new URLSearchParams({ limit: '20' });
+): Promise<LibraryDocumentsPage> {
+  const params = new URLSearchParams({ library: library.type });
+  if (library.type === 'project') params.set('project_id', library.projectId);
+  const limit = query.limit ?? 20;
+  params.set('limit', String(Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 20) : 20));
 
   if (query.query?.trim()) params.set('query', query.query.trim());
   if (query.status) params.set('status', query.status);
@@ -257,7 +315,7 @@ export async function listCompanyDocuments(
 
   let response: Response;
   try {
-    response = await fetch(`/documents/company?${params}`, {
+    response = await fetch(`/documents?${params}`, {
       credentials: 'same-origin',
       cache: 'no-store',
       signal,
@@ -279,7 +337,7 @@ export async function listCompanyDocuments(
     throw new DocumentsApiError('invalid_response');
   }
 
-  if (!isCompanyDocumentsPage(result)) {
+  if (!isLibraryDocumentsPage(result)) {
     throw new DocumentsApiError('invalid_response');
   }
 

@@ -1,25 +1,35 @@
-"""Company library reads: the paged document list and one document's status."""
+"""Document library reads: the paged list of any library and one company document's status.
+
+``LibraryDocumentListService`` serves ``GET /documents?library=…``;
+``CompanyDocumentListService.get`` serves ``GET /documents/{id}/status``. The old
+``GET /documents/company`` list was removed in FE024-001.
+(Before BE024 this module was ``company_library.py``.)
+"""
 import base64
 import binascii
 from dataclasses import dataclass
 from datetime import datetime
 import json
 
-from sqlalchemy import func, tuple_
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
-from ruvie.models import Document
-from ruvie.services.documents.access import DocumentAccessService
+from ruvie.models import Document, Project
+from ruvie.services.documents.access import DocumentAccessService, ProjectReadAccess
 from ruvie.services.documents.library_view import (
     CompanyDocumentView,
+    LibraryDocumentView,
     company_document_rows,
     company_document_status_sql,
     company_document_view,
+    library_document_rows,
+    library_document_view,
 )
 
 MAX_PAGE_SIZE = 20
 MAX_QUERY_LENGTH = 500
 COMPANY_DOCUMENT_STATUSES = ("pending", "running", "ready", "failed")
+LIBRARIES = ("all", "company", "project")
 
 
 class CompanyLibraryRequestError(ValueError):
@@ -30,10 +40,14 @@ class CompanyLibraryRequestError(ValueError):
         self.code = "validation_error"
 
 
+class LibraryProjectNotFound(LookupError):
+    """The requested project library is missing, purged or not open to this user."""
+
+
 @dataclass(frozen=True)
-class CompanyDocumentPage:
-    """One page of readable company documents, newest first."""
-    items: list[CompanyDocumentView]
+class LibraryDocumentPage:
+    """One page of readable documents of any library, newest first."""
+    items: list[LibraryDocumentView]
     next_cursor: str | None
 
 
@@ -64,8 +78,8 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
         raise CompanyLibraryRequestError() from None
 
 
-class CompanyDocumentListService:
-    """List company documents through the database-backed readable predicate."""
+class LibraryDocumentListService:
+    """List documents of one library through the database-backed readable predicate."""
 
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -74,15 +88,23 @@ class CompanyDocumentListService:
         self,
         user_id: str,
         *,
+        library: str = "all",
+        project_id: str | None = None,
         query: str | None = None,
         status: str | None = None,
         cursor: str | None = None,
         limit: int = MAX_PAGE_SIZE,
-    ) -> CompanyDocumentPage:
-        """Return one page of company documents this user may read.
+    ) -> LibraryDocumentPage:
+        """Return one page of documents this user may read, narrowed to one library.
+
+        The library only narrows the result: every item still passes the readable
+        predicate, so a member never sees documents of an archived project here.
 
         Args:
             user_id: Trusted session identity; access is checked in SQL.
+            library: ``all``, ``company`` or ``project``.
+            project_id: Required with ``library=project`` and refused otherwise. It
+                selects the library; it is not authorization.
             query: Case-insensitive title text; ``%`` and ``_`` match literally.
             status: One of the four frontend states, filtered in SQL so pages stay exact.
             cursor: ``next_cursor`` from the previous page.
@@ -94,37 +116,58 @@ class CompanyDocumentListService:
 
         Raises:
             CompanyLibraryRequestError: A parameter is invalid or the cursor was altered.
+            LibraryProjectNotFound: The project is missing, purged or not open to this user.
         """
         query = (query or "").strip()
-        if len(query) > MAX_QUERY_LENGTH or not 1 <= limit <= MAX_PAGE_SIZE:
+        if library not in LIBRARIES or len(query) > MAX_QUERY_LENGTH or not 1 <= limit <= MAX_PAGE_SIZE:
             raise CompanyLibraryRequestError()
         if status is not None and status not in COMPANY_DOCUMENT_STATUSES:
             raise CompanyLibraryRequestError()
+        # A project ID belongs to the project library only; anything else is a contradiction.
+        if (library == "project") != (project_id is not None):
+            raise CompanyLibraryRequestError()
+        decoded_cursor = _decode_cursor(cursor) if cursor else None
+
+        statement = library_document_rows()
+        if library == "company":
+            statement = statement.where(Document.scope == "company")
+        elif library == "project":
+            if not 0 < len(project_id) <= 36 or self.session.scalar(select(Project.id).where(
+                    Project.id == project_id, ProjectReadAccess.readable_project_predicate(user_id))) is None:
+                raise LibraryProjectNotFound()
+            statement = statement.where(Document.scope == "project", Document.project_id == project_id)
 
         readable = DocumentAccessService.readable_documents_statement(
             self.session, user_id
         ).with_only_columns(Document.id)
-        statement = company_document_rows().where(Document.id.in_(readable))
+        statement = statement.where(Document.id.in_(readable))
         if query:
             statement = statement.where(
                 func.lower(Document.title).contains(query.lower(), autoescape=True)
             )
         if status is not None:
             statement = statement.where(company_document_status_sql() == status)
-        if cursor:
-            created_at, document_id = _decode_cursor(cursor)
+        if decoded_cursor:
+            created_at, document_id = decoded_cursor
             statement = statement.where(
                 tuple_(Document.created_at, Document.id) < tuple_(created_at, document_id)
             )
         rows = self.session.execute(
             statement.order_by(Document.created_at.desc(), Document.id.desc()).limit(limit + 1)
         ).all()
-        items = [company_document_view(row) for row in rows[:limit]]
+        items = [library_document_view(row) for row in rows[:limit]]
         next_cursor = None
         if len(rows) > limit:
             last = rows[limit - 1][0]
             next_cursor = _encode_cursor(last.created_at, last.id)
-        return CompanyDocumentPage(items, next_cursor)
+        return LibraryDocumentPage(items, next_cursor)
+
+
+class CompanyDocumentListService:
+    """Read one company document's status through the database-backed readable predicate."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
 
     def get(self, user_id: str, document_id: str) -> CompanyDocumentView | None:
         """Return one company document this user may read, or ``None``.

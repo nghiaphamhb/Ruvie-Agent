@@ -50,7 +50,7 @@
     width: fit-content;
     padding: 12px 14px;
     border: 1px solid var(--border);
-    border-radius: 999px;
+    border-radius: 8px;
     background: var(--surface);
     color: var(--accent);
     font-size: 13px;
@@ -68,7 +68,7 @@
     gap: 12px;
     padding: 10px 12px;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 4px;
     background: var(--surface);
   }
   li > span {

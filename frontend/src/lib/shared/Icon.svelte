@@ -10,6 +10,7 @@
     documents: 'M6 2h8l5 5v15H6ZM14 2v6h5M9 12h7M9 16h7',
     plus: 'M12 4v16M4 12h16',
     dots: 'M4 12h.1M12 12h.1M20 12h.1',
+    'list-details': 'M4 6h.1M4 12h.1M4 18h.1M9 6h11M9 12h11M9 18h11',
     copy: 'M9 9h12v12H9ZM15 9V3H3v12h6',
     retry: 'M3 12a9 9 0 0 1 15.36-6.36L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.36 6.36L3 16M8 16H3v5',
     'arrow-down': 'M12 4v16M5 13l7 7 7-7',
@@ -19,6 +20,7 @@
     close: 'M6 6l12 12M18 6 6 18',
     upload: 'M12 15V4M7 9l5-5 5 5M4 15v5h16v-5',
     alert: 'M12 8v5M12 16.5v.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+    lock: 'M5 11h14v10H5ZM8 11V7a4 4 0 0 1 8 0v4',
     building: 'M3 21h18M5 21V4h9v17M14 9h5v12M8 8h3M8 12h3M8 16h3',
     'chevron-down': 'M5 9l7 7 7-7',
     settings:

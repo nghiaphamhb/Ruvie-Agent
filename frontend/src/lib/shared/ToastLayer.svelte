@@ -54,7 +54,7 @@
 <style>
   :global([data-sonner-toast].auth-response-toast) {
     font-family: var(--font-family);
-    border-radius: 14px;
+    border-radius: 4px;
   }
   :global([data-sonner-toast] .auth-toast-close) {
     background: rgba(255, 255, 255, 0.8);

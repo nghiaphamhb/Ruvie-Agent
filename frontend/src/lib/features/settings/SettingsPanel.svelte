@@ -179,7 +179,7 @@
     clip-path: inset(50%);
   }
   .settings-embedded {
-    --radius: 12px;
+    --radius: 4px;
     --settings-accent: #258dff;
     display: flex;
     flex: 1;
@@ -277,9 +277,6 @@
     padding: 0;
     border: 0;
     background: transparent;
-  }
-  .system-settings .settings-tabs button {
-    border-radius: 2px;
   }
   #ai-connection-tabs {
     position: relative;

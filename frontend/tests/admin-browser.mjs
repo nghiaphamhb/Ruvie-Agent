@@ -113,7 +113,8 @@ try {
       signedIn = false;
       return route.fulfill({ status: 204 });
     }
-    if (api === '/projects') return json({ items: [{ id: 'p', name: 'Project', code: 'P' }] });
+    if (api === '/projects')
+      return json({ items: [{ id: 'p', name: 'Project', code: 'P', archived: false }] });
     if (api === '/admin/llm/connection')
       return json({
         configured: true,
@@ -684,7 +685,8 @@ try {
 
   await usersTab.click();
   await heading.waitFor();
-  await usersTab.press('ArrowRight');
+  // Tabs: users, projects, setting. End jumps to the last tab (settings).
+  await usersTab.press('End');
   await settingsHeading.waitFor();
   assert.equal(await settingTab.evaluate((el) => el === document.activeElement), true);
   await page.goBack();

@@ -114,7 +114,8 @@
         <button
           type="button"
           aria-label={$i18n.t('workspace.conversationMenu')}
-          onclick={() => onselect('history')}><Icon name="dots" size={18} /></button
+          title={$i18n.t('workspace.conversationMenu')}
+          onclick={() => onselect('history')}><Icon name="list-details" size={18} /></button
         >
       </div>
       <div id={`${groupId}-conversations`} hidden={!conversationsOpen}>
@@ -179,7 +180,7 @@
     border: 0;
     background: transparent;
     color: var(--ink);
-    border-radius: 10px;
+    border-radius: 8px;
   }
   .sidebar-links {
     display: grid;
@@ -193,7 +194,7 @@
     width: 100%;
     padding: 12px 14px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 4px;
     background: transparent;
     color: var(--ink);
     text-align: left;
@@ -223,7 +224,7 @@
     background: transparent;
     color: var(--muted);
     border: 0;
-    border-radius: 10px;
+    border-radius: 8px;
   }
   .sidebar-group + .sidebar-group {
     margin-top: 8px;

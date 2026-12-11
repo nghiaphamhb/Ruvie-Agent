@@ -117,7 +117,7 @@ try {
   };
   await page.route('**/*', async (route) => {
     const api = new URL(route.request().url()).pathname;
-    if (!/^\/(auth|admin|projects|models|llm|chat|conversations)(\/|$)/.test(api))
+    if (!/^\/(auth|admin|projects|documents|models|llm|chat|conversations)(\/|$)/.test(api))
       return route.continue();
     const method = route.request().method();
     calls.push({ api, method, body: route.request().postData() });
@@ -158,11 +158,24 @@ try {
           projectMode === 'empty'
             ? []
             : [
-                { id: 'p1', code: 'ALPHA', name: 'Alpha project' },
-                { id: 'p2', code: 'BETA', name: 'Beta project' },
+                { id: 'p1', code: 'ALPHA', name: 'Alpha project', archived: false },
+                { id: 'p2', code: 'BETA', name: 'Beta project', archived: false },
               ],
       });
     }
+    if (api === '/projects/p1')
+      return json({
+        id: 'p1',
+        code: 'ALPHA',
+        name: 'Alpha project',
+        archived: false,
+        description: '',
+        member_count: 1,
+        documents: { pending: 0, running: 0, ready: 0, failed: 0 },
+      });
+    if (api === '/projects/p1/members')
+      return json({ items: [{ id: 'user', display_name: 'Nguyễn An', email: 'an@example.test' }] });
+    if (api === '/documents') return json({ items: [], next_cursor: null });
     if (api === '/models') return json(model);
     if (api === '/admin/llm/connection' && method === 'GET')
       return json({
@@ -329,7 +342,7 @@ try {
     await conversations.press('Tab');
     assert.equal(
       await nav
-        .getByRole('button', { name: 'Menu cuộc trò chuyện', exact: true })
+        .getByRole('button', { name: 'Xem tất cả hội thoại', exact: true })
         .evaluate((e) => e === document.activeElement),
       true,
     );
@@ -359,7 +372,7 @@ try {
     assert.equal(new URL(page.url()).searchParams.get('view'), 'folders');
     assert.equal(await folders.getAttribute('aria-expanded'), 'false');
     await page.locator('.sidebar-brand').click();
-    await nav.getByRole('button', { name: 'Menu cuộc trò chuyện', exact: true }).click();
+    await nav.getByRole('button', { name: 'Xem tất cả hội thoại', exact: true }).click();
     assert.equal(new URL(page.url()).searchParams.get('view'), 'history');
     assert.equal(await conversations.getAttribute('aria-expanded'), 'true');
     await page.locator('.sidebar-brand').click();
@@ -607,6 +620,9 @@ try {
     await page.getByRole('button', { name: 'Alpha project ALPHA', exact: true }).waitFor();
     await snap('projects-desktop');
     await page.getByRole('button', { name: 'Alpha project ALPHA', exact: true }).click();
+    await page.getByRole('heading', { name: 'Alpha project', exact: true }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('project'), 'p1');
+    await page.getByRole('tab', { name: 'Tài liệu', exact: true }).click();
     await page.getByRole('heading', { name: 'Kho tài liệu', exact: true }).waitFor();
     await page
       .getByRole('searchbox', {

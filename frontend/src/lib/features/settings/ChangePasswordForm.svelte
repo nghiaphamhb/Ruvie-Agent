@@ -241,7 +241,7 @@
     min-height: 46px;
     padding: 11px 14px;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 4px;
     background: var(--surface);
     color: var(--ink);
     font: inherit;
@@ -268,7 +268,7 @@
   .field :global(.password-toggle) {
     top: 1px;
     right: 1px;
-    border-radius: 9px;
+    border-radius: 8px;
   }
   .field :global(.password-toggle:hover:not(:disabled)),
   .field :global(.password-toggle[aria-pressed='true']) {
@@ -297,7 +297,7 @@
     min-height: 46px;
     padding: 11px 18px;
     border: 1px solid transparent;
-    border-radius: 10px;
+    border-radius: 8px;
     background: var(--send-background);
     color: var(--send-ink);
     font: inherit;

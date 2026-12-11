@@ -25,8 +25,8 @@ test('upload panel renders localized drafts and accessible validation errors', a
     const { default: Panel } = await server.ssrLoadModule(
       '/src/lib/features/documents/DocumentUploadPanel.svelte',
     );
-    const { createCompanyDocumentsState } = await server.ssrLoadModule(
-      '/src/lib/features/documents/company-documents-state.svelte.ts',
+    const { createDocumentsState } = await server.ssrLoadModule(
+      '/src/lib/features/documents/documents-state.svelte.ts',
     );
     const { default: UploadDialog } = await server.ssrLoadModule(
       '/src/lib/features/documents/CompanyDocumentUploadDialog.svelte',
@@ -37,7 +37,7 @@ test('upload panel renders localized drafts and accessible validation errors', a
 
     await t.test('sending locks the form, footer and dialog close control', async (t) => {
       await setLocale('en-US');
-      const documents = createCompanyDocumentsState({ csrfToken: 'csrf', onexpired() {} });
+      const documents = createDocumentsState({ csrfToken: 'csrf', onexpired() {} });
       t.after(() => documents.dispose());
       t.mock.method(
         globalThis,
@@ -76,7 +76,7 @@ test('upload panel renders localized drafts and accessible validation errors', a
           current = value;
         });
         off();
-        const documents = createCompanyDocumentsState({ csrfToken: 'csrf', onexpired() {} });
+        const documents = createDocumentsState({ csrfToken: 'csrf', onexpired() {} });
         t.after(() => documents.dispose());
         documents.selectFiles([new File(['guide'], 'guide.txt', { type: 'text/plain' })]);
         t.mock.method(globalThis, 'fetch', async () => {
@@ -94,7 +94,7 @@ test('upload panel renders localized drafts and accessible validation errors', a
     }
 
     await t.test('vi-VN empty draft renders a single drop button without a file row', async (t) => {
-      const documents = createCompanyDocumentsState({ onexpired() {} });
+      const documents = createDocumentsState({ onexpired() {} });
       t.after(() => documents.dispose());
       await setLocale('vi-VN');
       const html = render(Panel, { props: { documents } }).body;
@@ -143,7 +143,7 @@ test('upload panel renders localized drafts and accessible validation errors', a
     });
 
     await t.test('en-US selected file escapes its name and suggested title', async (t) => {
-      const documents = createCompanyDocumentsState({ onexpired() {} });
+      const documents = createDocumentsState({ onexpired() {} });
       t.after(() => documents.dispose());
       await setLocale('en-US');
       const file = new File(['pdf'], '<img src=x onerror=alert(1)>.pdf', {
@@ -171,7 +171,7 @@ test('upload panel renders localized drafts and accessible validation errors', a
     await t.test(
       'ru-RU multiple-file error describes the drop button and keeps the file',
       async (t) => {
-        const documents = createCompanyDocumentsState({ onexpired() {} });
+        const documents = createDocumentsState({ onexpired() {} });
         t.after(() => documents.dispose());
         await setLocale('ru-RU');
         const fileA = new File(['guide'], 'previous-guide.pdf', { type: 'application/pdf' });
@@ -196,7 +196,7 @@ test('upload panel renders localized drafts and accessible validation errors', a
     await t.test(
       'vi-VN empty draft validation renders both errors and title associations',
       async (t) => {
-        const documents = createCompanyDocumentsState({ onexpired() {} });
+        const documents = createDocumentsState({ onexpired() {} });
         t.after(() => documents.dispose());
         await setLocale('vi-VN');
         documents.validateDraft();
@@ -210,7 +210,7 @@ test('upload panel renders localized drafts and accessible validation errors', a
     );
 
     await t.test('an unvalidated title is valid and has no error description', async (t) => {
-      const documents = createCompanyDocumentsState({ onexpired() {} });
+      const documents = createDocumentsState({ onexpired() {} });
       t.after(() => documents.dispose());
       await setLocale('vi-VN');
       const html = render(Panel, { props: { documents } }).body;
@@ -222,7 +222,7 @@ test('upload panel renders localized drafts and accessible validation errors', a
     await t.test(
       'Cancel is rendered and closing upload keeps the selected file and edited title',
       async (t) => {
-        const documents = createCompanyDocumentsState({ onexpired() {} });
+        const documents = createDocumentsState({ onexpired() {} });
         t.after(() => documents.dispose());
         await setLocale('en-US');
         const file = new File(['guide'], 'guide.txt', { type: 'text/plain' });

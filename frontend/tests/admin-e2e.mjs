@@ -252,13 +252,17 @@ try {
         lookup: lookup.status,
       };
     });
-    assert.deepEqual(isolation.projects, { items: [] });
+    // A new account has no membership; an administrator still sees every project.
+    assert.deepEqual(
+      isolation.projects.items.map((project) => project.code),
+      role === 'admin' ? ['alpha', 'beta'] : [],
+    );
     assert.equal(isolation.lookup, role === 'user' ? 403 : 200);
     assert.equal(isolation.retrieved.includes('F012_PRIVATE_GUIDE'), role === 'admin');
-    assert.equal(
-      isolation.answer.includes(process.env.RUVIE_E2E_PRIVATE_DOCUMENT),
-      role === 'admin',
-    );
+    // BE024-010: a general conversation uses the company library only, so even an
+    // administrator's general chat does not cite the project document. The admin's
+    // project-conversation chat is checked by test_f012_005 over HTTP.
+    assert.equal(isolation.answer.includes(process.env.RUVIE_E2E_PRIVATE_DOCUMENT), false);
     assert.match(isolation.answer, /event: completed/);
     checks++;
     await page.goto(origin + '/?view=admin-users');

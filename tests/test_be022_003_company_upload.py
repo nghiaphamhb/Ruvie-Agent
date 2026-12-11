@@ -159,7 +159,7 @@ class CompanyUploadApiTests(unittest.TestCase):
 
     def test_file_too_large(self):
         with patch("ruvie.services.documents.upload.MAX_DOCUMENT_BYTES", 10), \
-                patch("ruvie.api.company_documents.MAX_DOCUMENT_BYTES", 10):
+                patch("ruvie.api.library_documents.MAX_DOCUMENT_BYTES", 10):
             self.assert_code(self.upload(content=b"%PDF-" + b"x" * 20), 422, "file_too_large")
         response = self.client.post(URL, headers={"Origin": fixtures.ORIGIN, "X-CSRF-Token": self.csrf,
                                                   "Content-Length": str(30 * 1024 * 1024),

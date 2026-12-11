@@ -311,7 +311,7 @@
     display: none;
     flex-direction: column;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 4px;
     background: var(--surface);
     color: var(--ink);
     box-shadow: 0 12px 32px #0005;
@@ -340,7 +340,7 @@
     height: 44px;
     min-height: 44px;
     padding: 10px 12px 10px 38px;
-    border-radius: 8px;
+    border-radius: 4px;
     background: var(--paper);
     font-size: 14px;
   }

@@ -93,7 +93,7 @@
     min-height: 44px;
     padding: 14px;
     border: 1px solid var(--border);
-    border-radius: 16px;
+    border-radius: 4px;
     color: var(--ink);
     background: var(--surface);
     resize: vertical;
@@ -112,7 +112,7 @@
     min-height: 44px;
     padding: 12px;
     border: 0;
-    border-radius: 12px;
+    border-radius: 8px;
     background: transparent;
     color: var(--ink);
   }

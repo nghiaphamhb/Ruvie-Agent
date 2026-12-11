@@ -21,14 +21,14 @@ test('documents table renders localized columns, metadata and list states', asyn
   });
   try {
     const { default: Table } = await server.ssrLoadModule(
-      '/src/lib/features/documents/CompanyDocumentsTable.svelte',
+      '/src/lib/features/documents/DocumentsTable.svelte',
     );
     const { render } = await server.ssrLoadModule('svelte/server');
     const { default: View } = await server.ssrLoadModule(
       '/src/lib/features/documents/DocumentsView.svelte',
     );
-    const { createCompanyDocumentsState } = await server.ssrLoadModule(
-      '/src/lib/features/documents/company-documents-state.svelte.ts',
+    const { createDocumentsState } = await server.ssrLoadModule(
+      '/src/lib/features/documents/documents-state.svelte.ts',
     );
     const { initI18n, setLocale, i18n } = await server.ssrLoadModule('/src/lib/i18n/index.ts');
     await initI18n();
@@ -42,6 +42,7 @@ test('documents table renders localized columns, metadata and list states', asyn
       uploaded_at: '2026-12-06T09:00:00Z',
       uploader: null,
       error_code: null,
+      library: { type: 'company', project: null },
     };
     const base = {
       items: [row],
@@ -77,6 +78,7 @@ test('documents table renders localized columns, metadata and list states', asyn
           ...base,
           query: 'VPN',
           status: 'ready',
+          library: { type: 'company' },
           nextCursor: 'next',
           reload() {
             assert.fail('SSR must not trigger a request');
@@ -98,7 +100,12 @@ test('documents table renders localized columns, metadata and list states', asyn
           ...view.matchAll(/<span\b[^>]*class="[^"]*\bsr-only\b[^"]*"[^>]*>([^<]*)<\/span>/g),
         ].map((match) => match[1]);
         assert.ok(hiddenLabels.includes(current.t('documents.searchLabel')));
-        assert.ok(hiddenLabels.includes(current.t('documents.columns.status')));
+        // The status filter is a menu in the Status column header, named by that column.
+        assert.match(
+          view,
+          new RegExp(`role="menu"[^>]*aria-label="${current.t('documents.columns.status')}"`),
+        );
+        assert.doesNotMatch(view, /<select\b/);
         const reload = [...view.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].find((match) =>
           match[0].includes(`aria-label="${current.t('common.reload')}"`),
         );
@@ -106,7 +113,13 @@ test('documents table renders localized columns, metadata and list states', asyn
         assert.ok(reload[0].includes(`title="${current.t('common.reload')}"`));
         assert.equal(reload[1].replace(/<[^>]*>/g, '').trim(), '');
         assert.match(reload[1], /<svg\b[^>]*aria-hidden="true"/);
-        assert.match(view, /<option[^>]*value="ready"[^>]*selected/);
+        // The chosen status is checked in the Status header menu.
+        assert.match(
+          view,
+          new RegExp(
+            `role="menuitemradio" aria-checked="true"[^>]*>${current.t('upload.status.ready')}<`,
+          ),
+        );
         assert.match(view, /<table/);
         const emptyView = render(View, {
           props: {
@@ -193,7 +206,7 @@ test('documents table renders localized columns, metadata and list states', asyn
         );
 
         const createOwner = (t, items, query = '') => {
-          const documents = createCompanyDocumentsState({ onexpired() {} });
+          const documents = createDocumentsState({ onexpired() {} });
           t.after(() => documents.dispose());
           Object.assign(documents, { loaded: true, items, query });
           return documents;

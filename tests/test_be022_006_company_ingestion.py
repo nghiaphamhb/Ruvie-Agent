@@ -103,7 +103,7 @@ class CompanyIngestionTests(unittest.TestCase):
         status = self.status(document_id)
         self.assertEqual(status["status"], "failed", status)
         self.assertRegex(status["error_code"] or "", r"^[a-z0-9_]{1,64}$")
-        listed = self.client.get("/documents/company").json()["items"]
+        listed = self.client.get("/documents?library=company").json()["items"]
         self.assertEqual([(i["status"], i["error_code"]) for i in listed], [("failed", status["error_code"])])
         with self.factory() as db:
             self.assertEqual(db.scalar(select(DocumentChunk.id).where(DocumentChunk.document_id == document_id)), None)
