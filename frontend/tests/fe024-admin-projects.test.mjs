@@ -33,6 +33,7 @@ const archived = (overrides = {}) =>
     id: 'p2',
     code: 'old',
     name: 'Old project',
+    description: 'Retired work',
     archived_at: '2026-12-05T08:00:00Z',
     ...overrides,
   });
@@ -386,6 +387,40 @@ test('admin projects UI renders the table, actions and dialogs', async (t) => {
             !archivedRow.includes(label('adminProjects.actions.archiveNamed', 'Old project')),
           );
           assert.ok(archivedRow.includes(text('adminProjects.archived')));
+          // Framed table; name cell with an initials mark and a description line below.
+          assert.match(html, /class="table-wrap[^"]*"/);
+          assert.deepEqual(
+            [...html.matchAll(/class="mark[^"]*" aria-hidden="true">([^<]*)</g)].map((m) => m[1]),
+            ['AP', 'OP'],
+          );
+          // Only the table rows: the dialogs have their own description elements.
+          const descriptions = [
+            ...(activeRow + archivedRow).matchAll(/class="description([^"]*)"[^>]*>([^<]*)</g),
+          ].map((m) => [m[2].trim(), /\bnone\b/.test(m[1])]);
+          assert.deepEqual(descriptions, [
+            [text('projects.list.noDescription'), true],
+            ['Retired work', false],
+          ]);
+          // The code is a badge holding only the code, so rows can be found by it.
+          assert.match(activeRow, /<span class="code[^"]*">alpha<\/span>/);
+          // Counts and status carry icons; the archived status is not the green one.
+          assert.equal([...activeRow.matchAll(/class="with-icon/g)].length, 3);
+          assert.match(activeRow, /class="with-icon status[^"]*"/);
+          assert.match(archivedRow, /class="with-icon status[^"]*archived/);
+          // Row actions are icon buttons without visible text; the danger one is marked.
+          for (const row of [activeRow, archivedRow]) {
+            for (const key of [
+              'adminProjects.actions.edit',
+              'adminProjects.actions.archive',
+              'adminProjects.actions.restore',
+              'adminProjects.actions.purge',
+            ])
+              assert.doesNotMatch(row, new RegExp(`>${text(key)}<`));
+          }
+          assert.equal([...activeRow.matchAll(/class="icon-action/g)].length, 2);
+          assert.equal([...archivedRow.matchAll(/class="icon-action/g)].length, 3);
+          assert.match(archivedRow, /class="icon-action restore/);
+          assert.match(archivedRow, /class="icon-action danger/);
           assert.ok(html.includes(text('adminProjects.createTitle')));
           assert.ok(html.includes(text('adminProjects.search')));
           // Status filter is a column header menu, not a select.
@@ -503,6 +538,13 @@ test('admin projects UI renders the table, actions and dialogs', async (t) => {
           }).body;
           assert.doesNotMatch(archive, /<button[^>]*type="submit"[^>]*disabled/);
           assert.doesNotMatch(archive, /<input/);
+          // Archive confirms with the filled primary button; purge keeps the red danger one.
+          const submitClass = (source) =>
+            source.match(/<button type="submit"[^>]*class="([^"]*)"/)?.[1].split(/\s+/) ?? [];
+          assert.ok(submitClass(archive).includes('primary'));
+          assert.ok(!submitClass(archive).includes('danger'));
+          assert.ok(submitClass(html).includes('danger'));
+          assert.ok(!submitClass(html).includes('primary'));
         });
       });
     }

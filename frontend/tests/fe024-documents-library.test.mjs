@@ -190,7 +190,6 @@ test('documents library renders the tree, Library column and locked view', async
           assert.deepEqual(headers(withLibrary), [
             text('documents.columns.title'),
             text('documents.columns.library'),
-            text('documents.columns.format'),
             text('documents.columns.status'),
             text('documents.columns.uploadedAt'),
             text('documents.columns.uploader'),
@@ -199,7 +198,7 @@ test('documents library renders the tree, Library column and locked view', async
           assert.ok(withLibrary.includes('Old project'));
           assert.ok(withLibrary.includes(text('documents.libraries.archived')));
           const without = render(Table, { props: base }).body;
-          assert.equal(headers(without).length, 5);
+          assert.equal(headers(without).length, 4);
           assert.ok(!headers(without).includes(text('documents.columns.library')));
           // project_unavailable is handled by the view, not shown as a list error.
           const unavailable = render(Table, {
@@ -302,6 +301,9 @@ test('documents library renders the tree, Library column and locked view', async
           );
           assert.ok(!html.includes(text('documents.addDocument')));
           assert.match(html, /class="documents-layout[^"]*\blocked\b/);
+          // The project page keeps its own heading; the library name is not repeated.
+          assert.doesNotMatch(html, /<h1\b/);
+          assert.doesNotMatch(html, /class="eyebrow[ "]/);
         });
       });
     }

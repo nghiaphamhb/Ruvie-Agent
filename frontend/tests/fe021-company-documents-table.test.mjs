@@ -91,6 +91,19 @@ test('documents table renders localized columns, metadata and list states', asyn
         const view = render(View, { props: { documents: owner } }).body;
         assert.match(view, /id="documents-heading"[^>]*data-view-heading/);
         assert.ok(view.includes(caption));
+        // A chosen library is the title; the page name moves to a line above it.
+        const heading = (output) =>
+          output
+            .match(/<h1\b[^>]*id="documents-heading"[^>]*>([\s\S]*?)<\/h1>/)?.[1]
+            .replace(/<!--[\s\S]*?-->/g, '')
+            .trim();
+        assert.equal(heading(view), current.t('documents.libraries.company'));
+        assert.match(view, new RegExp(`class="eyebrow[^"]*"[^>]*>${caption}<`));
+        const allView = render(View, {
+          props: { documents: { ...owner, library: { type: 'all' } } },
+        }).body;
+        assert.equal(heading(allView), caption);
+        assert.doesNotMatch(allView, /class="eyebrow[ "]/);
         assert.ok(view.includes(current.t('documents.searchLabel')));
         assert.ok(view.includes(current.t('documents.allStatuses')));
         assert.ok(view.includes(current.t('documents.clearFilters')));
@@ -145,21 +158,26 @@ test('documents table renders localized columns, metadata and list states', asyn
         }).body;
         assert.ok(filteredView.includes(current.t('documents.noResults')));
         let previous = -1;
-        for (const field of ['title', 'format', 'status', 'uploadedAt', 'uploader']) {
+        // The format is a badge in the Title cell, not a column of its own.
+        for (const field of ['title', 'status', 'uploadedAt', 'uploader']) {
           const index = output.indexOf(current.t(`documents.columns.${field}`));
           assert.ok(index > previous, field);
           previous = index;
         }
-        assert.equal((output.match(/scope="col"/g) ?? []).length, 5);
+        assert.equal((output.match(/scope="col"/g) ?? []).length, 4);
+        assert.ok(!output.includes(`>${current.t('documents.columns.format')}<`));
         assert.ok(output.includes(current.t('documents.uploaderUnavailable')));
         assert.ok(output.includes(current.t('upload.status.ready')));
         const cells = [...output.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)];
         assert.match(cells[0][1], /<svg\b[^>]*aria-hidden="true"/);
         assert.ok(cells[0][1].includes('Long title '.repeat(30)));
-        assert.match(cells[2][1], /<span\b[^>]*class="[^"]*\bdot\b[^"]*"[^>]*aria-hidden="true"/);
-        assert.ok(cells[2][1].includes(current.t('upload.status.ready')));
-        assert.match(cells[4][1], /<span\b[^>]*class="[^"]*\bmissing\b/);
-        assert.ok(cells[4][1].includes(current.t('documents.uploaderUnavailable')));
+        assert.match(cells[0][1], /<span\b[^>]*class="[^"]*\bformat\b[^"]*"[^>]*>PDF<\/span>/);
+        // A long title is cut with an ellipsis; its tooltip keeps the full escaped title.
+        assert.match(cells[0][1], /class="[^"]*\btitle-text\b[^"]*"[^>]*title="&lt;script>unsafe/);
+        assert.match(cells[1][1], /<span\b[^>]*class="[^"]*\bdot\b[^"]*"[^>]*aria-hidden="true"/);
+        assert.ok(cells[1][1].includes(current.t('upload.status.ready')));
+        assert.match(cells[3][1], /<span\b[^>]*class="[^"]*\bmissing\b/);
+        assert.ok(cells[3][1].includes(current.t('documents.uploaderUnavailable')));
         const date = new Intl.DateTimeFormat(locale, {
           year: 'numeric',
           month: '2-digit',
@@ -195,6 +213,28 @@ test('documents table renders localized columns, metadata and list states', asyn
         assert.match(loadMore[0][0], /class="[^"]*\btext-button\b/);
         assert.match(loadMore[0][1], /<svg\b[^>]*aria-hidden="true"/);
         assert.ok(!html({ hasMore: false }).includes(current.t('documents.loadMore')));
+        // Rows scroll inside one frame; the footer below it counts the rows and loads more.
+        assert.match(
+          output,
+          /<\/div>\s*(?:<!--[^>]*-->\s*)*<\/div>\s*(?:<!--[^>]*-->\s*)*<div class="footer/,
+          'the footer follows the closed scroll area and frame',
+        );
+        assert.equal((output.match(/class="frame[ "]/g) ?? []).length, 1);
+        assert.match(
+          output,
+          /class="frame[^"]*"[^>]*>\s*<div class="scroll[^"]*"[^>]*>\s*(?:<!--[^>]*-->\s*)*<table/,
+        );
+        const footer = output.match(/<div class="footer[^"]*"[^>]*>[\s\S]*?<\/div>/)?.[0];
+        assert.ok(footer);
+        assert.ok(footer.includes(current.t('documents.shownCount', { count: 1 })));
+        assert.ok(footer.includes(current.t('documents.loadMore')));
+        const many = html({ items: [row, { ...row, document_id: 'doc-2' }], hasMore: false });
+        assert.ok(many.includes(current.t('documents.shownCount', { count: 2 })));
+        assert.doesNotMatch(html({ items: [] }), /class="footer[ "]/);
+        assert.doesNotMatch(
+          html({ items: [], loaded: false, error: 'load_failed' }),
+          /class="frame[ "]/,
+        );
         assert.ok(
           html({ items: [{ ...row, uploader: { id: 'admin', display_name: 'Admin' } }] }).includes(
             'Admin',
@@ -330,13 +370,20 @@ test('documents table renders localized columns, metadata and list states', asyn
         });
 
         await t.test(
-          'admin with a truly empty library sees the hint and a second add button',
+          'admin with a truly empty library sees the hint and only the header add button',
           (t) => {
             const documents = createOwner(t, []);
             const output = render(View, { props: { documents, canAdmin: true } }).body;
             assert.ok(output.includes(current.t('documents.empty')));
-            assert.ok(output.includes(current.t('documents.emptyAdminHint')));
-            assert.equal(addButtons(output).length, 2);
+            const hint = output.match(/<p\b[^>]*class="[^"]*\bempty-hint\b[^>]*>([\s\S]*?)<\/p>/);
+            assert.ok(hint);
+            assert.equal(
+              hint[1].trim(),
+              current.t('documents.emptyAdminHint').replaceAll('&', '&amp;'),
+            );
+            assert.equal(addButtons(output).length, 1);
+            const header = output.match(/<header\b[^>]*>[\s\S]*?<\/header>/)?.[0];
+            assert.equal(addButtons(header).length, 1);
           },
         );
 

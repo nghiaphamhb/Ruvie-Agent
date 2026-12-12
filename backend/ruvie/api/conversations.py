@@ -1,4 +1,5 @@
 """Thin HTTP boundaries for owned conversation history and generation control."""
+from typing import Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, Request, Response, Query
 from sqlalchemy.exc import SQLAlchemyError
@@ -40,13 +41,17 @@ router = APIRouter(prefix='/conversations', tags=['conversations'], route_class=
 @router.get('')
 def list_conversations(limit: int = Query(30, ge=1, le=100), cursor: str | None = None,
                        project_id: str | None = Query(None, min_length=1, max_length=36),
+                       scope: Literal['general'] | None = None,
                        user: str = Depends(get_authenticated_user_id), db: Session = Depends(get_session)):
-    """GET /conversations[?project_id=] returns owned metadata and an opaque next cursor.
+    """GET /conversations[?project_id= | ?scope=general] returns owned metadata and a cursor.
 
-    Each item has ``project: {id, name, archived} | null``; ``project_id`` keeps only
-    the caller's conversations in that project.
+    Each item has ``project: {id, name, archived} | null`` and ``general``.
+    ``project_id`` keeps only the caller's conversations in that project;
+    ``scope=general`` keeps only the caller's general (company library) conversations.
+    Giving both is a 422 ``invalid_filter``.
     """
-    return ConversationService(db).list(user, limit=limit, cursor=cursor, project_id=project_id)
+    return ConversationService(db).list(user, limit=limit, cursor=cursor, project_id=project_id,
+                                        general=scope == 'general')
 
 @router.get('/{conversation_id}')
 def detail(conversation_id: UUID, limit: int = Query(50, ge=1, le=100), before: str | None = None,

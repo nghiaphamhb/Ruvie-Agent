@@ -5,6 +5,17 @@
  */
 export type ProjectSummary = { id: string; code: string; name: string; archived: boolean };
 
+/**
+ * One project in the GET /projects list, with the counts its card shows.
+ *
+ * `document_count` counts only the project documents this user may read.
+ */
+export type ProjectListItem = ProjectSummary & {
+  description: string;
+  member_count: number;
+  document_count: number;
+};
+
 export class ProjectsApiError extends Error {
   readonly status?: number;
   constructor(status?: number) {
@@ -72,6 +83,17 @@ export function isProjectOverview(value: unknown): value is ProjectOverview {
   );
 }
 
+/** Accept a list item only when the summary, description and both counts are valid. */
+export function isProjectListItem(value: unknown): value is ProjectListItem {
+  if (!isProjectSummary(value)) return false;
+  const project = value as Record<string, unknown>;
+  return (
+    typeof project.description === 'string' &&
+    isCount(project.member_count) &&
+    isCount(project.document_count)
+  );
+}
+
 /** Accept a member with an id and a display name; `email`, when present, must be a string. */
 export function isProjectMember(value: unknown): value is ProjectMember {
   return (
@@ -132,7 +154,7 @@ export async function listProjectMembers(
  * Raises ProjectsApiError with the HTTP status, or without one for a network error or
  * an unexpected response body; the body is never shown to the user.
  */
-export async function listProjects(): Promise<ProjectSummary[]> {
+export async function listProjects(): Promise<ProjectListItem[]> {
   let response: Response;
   try {
     response = await fetch('/projects', { credentials: 'same-origin', cache: 'no-store' });
@@ -147,6 +169,6 @@ export async function listProjects(): Promise<ProjectSummary[]> {
     throw new ProjectsApiError();
   }
   const items = (result as { items?: unknown } | null)?.items;
-  if (!Array.isArray(items) || !items.every(isProjectSummary)) throw new ProjectsApiError();
+  if (!Array.isArray(items) || !items.every(isProjectListItem)) throw new ProjectsApiError();
   return items;
 }

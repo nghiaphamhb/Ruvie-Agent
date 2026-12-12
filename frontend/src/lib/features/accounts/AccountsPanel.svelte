@@ -93,6 +93,10 @@
     filterChanged();
   }
   const pageSize = 20;
+  /** First letter of a display name for its avatar (a whole emoji or accented letter). */
+  function initial(name: string) {
+    return (Array.from(name.trim())[0] ?? '?').toLocaleUpperCase($i18n.locale);
+  }
   let searchTimer: ReturnType<typeof setTimeout>;
   let editing = $state<AccountSummary | null>(null);
   let activityTarget = $state<AccountSummary | null>(null);
@@ -408,7 +412,6 @@
                   ></button
                 ></th
               >
-              <th scope="col">{$i18n.t('auth.email')}</th>
               <th scope="col"
                 ><button
                   class="column-filter"
@@ -443,7 +446,7 @@
           >
           <tbody>
             {#if adminState.users.length === 0}<tr
-                ><td colspan="7"
+                ><td colspan="6"
                   >{$i18n.t(
                     search || role || activity ? 'admin.noSearchResults' : 'admin.noUsers',
                   )}</td
@@ -451,14 +454,39 @@
               >{/if}
             {#each adminState.users as user (user.id)}
               <tr>
-                <td>{user.display_name}</td>
+                <!-- Name cell: initial avatar, name ("you" on the actor's row), email below. -->
                 <td
-                  >{$i18n.t(
-                    user.system_role === 'admin' ? 'admin.roleAdmin' : 'admin.roleUser',
-                  )}</td
+                  ><span class="user-cell"
+                    ><span class="avatar" aria-hidden="true">{initial(user.display_name)}</span
+                    ><span class="user-text"
+                      ><span class="user-name"
+                        >{user.display_name}{#if user.id === actorUserId}<span class="you"
+                            >{` (${$i18n.t('admin.you')})`}</span
+                          >{/if}</span
+                      ><span class="user-email">{user.email}</span></span
+                    ></span
+                  ></td
                 >
-                <td>{user.email}</td>
-                <td>{$i18n.t(user.is_active ? 'admin.active' : 'admin.locked')}</td>
+                <td
+                  ><span class="with-icon" class:admin-role={user.system_role === 'admin'}
+                    ><Icon
+                      name={user.system_role === 'admin' ? 'shield-check' : 'user'}
+                      size={16}
+                    />{$i18n.t(
+                      user.system_role === 'admin' ? 'admin.roleAdmin' : 'admin.roleUser',
+                    )}</span
+                  ></td
+                >
+                <td
+                  ><span
+                    class="with-icon status"
+                    class:active={user.is_active}
+                    class:locked={!user.is_active}
+                    ><Icon name={user.is_active ? 'circle-check' : 'lock'} size={16} />{$i18n.t(
+                      user.is_active ? 'admin.active' : 'admin.locked',
+                    )}</span
+                  ></td
+                >
                 <td
                   ><span
                     class="presence"
@@ -902,10 +930,17 @@
     border: 1px solid var(--border);
     border-radius: 4px;
   }
+  /* The table sits in a bordered frame, like the Documents table. */
   .table-scroll {
     width: 100%;
     overflow-x: auto;
     margin-block: 1rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    box-sizing: border-box;
+  }
+  tbody tr:last-child td {
+    border-bottom: 0;
   }
   table {
     width: 100%;
@@ -924,45 +959,100 @@
     font-weight: 600;
   }
   th:nth-child(1) {
-    width: 22%;
+    width: 32%;
   }
   th:nth-child(2) {
-    width: 14%;
+    width: 16%;
   }
   th:nth-child(3) {
-    width: 30%;
+    width: 16%;
   }
   th:nth-child(4) {
     width: 14%;
   }
   th:nth-child(5) {
-    width: 14%;
+    width: 10%;
   }
   :is(th, td):first-child {
-    padding-left: 0;
+    padding-left: 16px;
   }
   :is(th, td):last-child {
-    padding-right: 0;
+    padding-right: 12px;
     text-align: right;
+  }
+  .user-cell {
+    display: flex;
+    max-width: 100%;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .avatar {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--soft);
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .user-text {
+    display: grid;
+    min-width: 0;
+  }
+  .user-name,
+  .user-email {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .user-email,
+  .you {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .with-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .with-icon :global(svg) {
+    flex: none;
+    color: var(--muted);
+  }
+  .admin-role :global(svg) {
+    color: #2563eb;
+  }
+  .status.active,
+  .status.active :global(svg) {
+    color: #15803d;
+  }
+  .status.locked,
+  .status.locked :global(svg) {
+    color: #b91c1c;
+  }
+  :global([data-theme='dark']) .admin-role :global(svg) {
+    color: #93c5fd;
+  }
+  :global([data-theme='dark']) .status.active,
+  :global([data-theme='dark']) .status.active :global(svg) {
+    color: #86efac;
+  }
+  :global([data-theme='dark']) .status.locked,
+  :global([data-theme='dark']) .status.locked :global(svg) {
+    color: #fda4af;
   }
   .pagination {
     color: var(--muted);
   }
-  .presence {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
+  /* "Online" is green text; other times are plain text, without a dot. */
+  .presence.online {
+    color: #15803d;
   }
-  .presence::before {
-    content: '';
-    width: 7px;
-    height: 7px;
-    flex: none;
-    border-radius: 50%;
-    background: var(--muted);
-  }
-  .presence.online::before {
-    background: #29bd78;
+  :global([data-theme='dark']) .presence.online {
+    color: #86efac;
   }
   .pagination button {
     min-height: 40px;

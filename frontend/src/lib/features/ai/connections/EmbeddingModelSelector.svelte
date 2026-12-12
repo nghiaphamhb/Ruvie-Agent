@@ -181,4 +181,19 @@
     color: var(--error);
     font-size: 13px;
   }
+  /* Framed table, matching the admin Users and Projects tables. */
+  .models:has(table) {
+    border: 1px solid var(--border);
+  }
+  th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--soft);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
 </style>

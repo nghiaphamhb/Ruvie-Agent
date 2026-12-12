@@ -73,11 +73,18 @@ class AdminProjectMembers(BaseModel):
 
 
 class ProjectListItem(BaseModel):
-    """One project the user may open; ``archived`` can be true only for an admin."""
+    """One project the user may open, with the counts its list card shows.
+
+    ``archived`` can be true only for an admin. ``document_count`` counts only the
+    project documents this user may read.
+    """
     id: str
     code: str
     name: str
     archived: bool
+    description: str
+    member_count: int
+    document_count: int
 
 
 class ProjectsResponse(BaseModel):

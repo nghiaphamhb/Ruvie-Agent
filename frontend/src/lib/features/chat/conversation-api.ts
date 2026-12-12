@@ -9,6 +9,11 @@ export type Conversation = {
   created_at: string;
   updated_at: string;
   project?: ConversationProject | null;
+  /**
+   * True when the conversation belongs to no project (company library only). A project
+   * conversation whose project is hidden has `project: null` but `general: false`.
+   */
+  general?: boolean;
 };
 /** Accept only a well-formed project; anything else is treated as no project. */
 export function isConversationProject(value: unknown): value is ConversationProject {

@@ -1,5 +1,9 @@
 import { HistoryError, historyRequest, type Conversation } from './conversation-api.ts';
 
+/** Library filter of a conversation list: every conversation, general ones, or one project's. */
+export type ConversationLibraryFilter =
+  { type: 'all' } | { type: 'company' } | { type: 'project'; projectId: string };
+
 /**
  * What `ConversationList` reads and calls. Both the chat owner (sidebar) and a
  * conversation list owner (History view, project page) provide it.
@@ -19,14 +23,15 @@ export type ConversationListOwner = {
 /**
  * Own one filtered page list of the user's conversations.
  *
- * Calls `GET /conversations?project_id=…&cursor=…`. The server returns only the
- * caller's own conversations, so `projectId` is a filter, never an authorization.
+ * Calls `GET /conversations?project_id=…|scope=general&cursor=…`. The server returns only
+ * the caller's own conversations, so the filter is never an authorization.
  * Rename and delete go through the chat owner (`actions`), which also keeps the
  * sidebar and the open conversation in step; this list then reloads itself.
  *
  * @param options.projectId Initial filter; `null` lists every conversation.
  * @param options.actions Chat-owner operations reused for rename, delete and the current row.
- * @returns A `ConversationListOwner` plus `projectId`, `setProject` and `dispose`.
+ * @returns A `ConversationListOwner` plus `projectId`, `library`, `setProject`,
+ *   `setLibrary` and `dispose`.
  */
 export function createConversationListState(options: {
   csrfToken?: string;
@@ -43,7 +48,9 @@ export function createConversationListState(options: {
     listLoading = $state(false),
     listError = $state(false),
     listCursor = $state<string | null>(null),
-    projectId = $state<string | null>(options.projectId ?? null);
+    projectId = $state<string | null>(options.projectId ?? null),
+    // General conversations only; never together with a project filter.
+    general = $state(false);
   // Only the newest request may write the list; older responses are ignored.
   let sequence = 0,
     request: AbortController | null = null,
@@ -52,6 +59,7 @@ export function createConversationListState(options: {
   function listPath(more: boolean) {
     const query: string[] = [];
     if (projectId) query.push('project_id=' + encodeURIComponent(projectId));
+    else if (general) query.push('scope=general');
     if (more && listCursor) query.push('cursor=' + encodeURIComponent(listCursor));
     return `/conversations${query.length ? '?' + query.join('&') : ''}`;
   }
@@ -89,8 +97,14 @@ export function createConversationListState(options: {
 
   /** Change the project filter (`null` = all) and load its first page. */
   function setProject(id: string | null) {
+    return setLibrary(id === null ? { type: 'all' } : { type: 'project', projectId: id });
+  }
+
+  /** Change the library filter and load its first page. */
+  function setLibrary(filter: ConversationLibraryFilter) {
     if (disposed) return Promise.resolve();
-    projectId = id;
+    projectId = filter.type === 'project' ? filter.projectId : null;
+    general = filter.type === 'company';
     conversations = [];
     listCursor = null;
     return loadList();
@@ -139,8 +153,13 @@ export function createConversationListState(options: {
     get projectId() {
       return projectId;
     },
+    get library(): ConversationLibraryFilter {
+      if (projectId) return { type: 'project', projectId };
+      return general ? { type: 'company' } : { type: 'all' };
+    },
     loadList,
     setProject,
+    setLibrary,
     rename,
     remove,
     dispose,

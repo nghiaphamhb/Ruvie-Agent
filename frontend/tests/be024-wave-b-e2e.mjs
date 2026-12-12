@@ -180,12 +180,13 @@ try {
   assert.equal(await historyRows(member).count(), 2);
   const labelled = historyRows(member).filter({ hasText: questions.project });
   assert.equal(await labelled.locator('.project-name').textContent(), project.name);
+  // A general conversation is labelled with the company library, not left blank.
   assert.equal(
     await historyRows(member)
       .filter({ hasText: questions.general })
       .locator('.project-name')
-      .count(),
-    0,
+      .textContent(),
+    t['history.company'],
   );
   await member
     .getByRole('button', {

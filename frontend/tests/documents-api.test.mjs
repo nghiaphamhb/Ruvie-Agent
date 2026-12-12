@@ -13,7 +13,19 @@ async function withFetch(fake, run) {
 
 test('lists projects using the session cookie', async () => {
   const { listProjects } = await import('../src/lib/features/projects/projects-api.ts');
-  const payload = { items: [{ id: 'p1', code: 'alpha', name: 'Alpha', archived: false }] };
+  const payload = {
+    items: [
+      {
+        id: 'p1',
+        code: 'alpha',
+        name: 'Alpha',
+        archived: false,
+        description: 'Alpha docs',
+        member_count: 2,
+        document_count: 0,
+      },
+    ],
+  };
   await withFetch(
     async (url, options) => {
       assert.equal(url, '/projects');
@@ -27,10 +39,26 @@ test('lists projects using the session cookie', async () => {
 
 test('rejects a project list with a malformed project', async () => {
   const { listProjects } = await import('../src/lib/features/projects/projects-api.ts');
+  const valid = {
+    id: 'p1',
+    code: 'alpha',
+    name: 'Alpha',
+    archived: false,
+    description: '',
+    member_count: 1,
+    document_count: 3,
+  };
   for (const items of [
     [{ id: 'p1', code: 'alpha', name: 'Alpha' }],
-    [{ id: 'p1', code: '', name: 'Alpha', archived: false }],
-    [{ id: 'p1', code: 'alpha', name: 'Alpha', archived: 'no' }],
+    [{ ...valid, code: '' }],
+    [{ ...valid, archived: 'no' }],
+    [{ id: 'p1', code: 'alpha', name: 'Alpha', archived: false }],
+    [{ ...valid, description: undefined }],
+    [{ ...valid, description: null }],
+    [{ ...valid, member_count: -1 }],
+    [{ ...valid, member_count: undefined }],
+    [{ ...valid, document_count: 1.5 }],
+    [{ ...valid, document_count: '3' }],
     null,
   ]) {
     await withFetch(

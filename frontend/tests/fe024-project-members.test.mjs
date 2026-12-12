@@ -266,12 +266,25 @@ test('members tab offers add and remove only to an administrator', async (t) => 
         );
         assert.deepEqual(headers, [
           text('projectPage.members.name'),
-          text('projectPage.members.email'),
           text('adminProjects.members.account'),
           text('adminProjects.members.addedAt'),
           text('adminProjects.columns.actions'),
         ]);
-        assert.ok(admin.includes('an@example.test'));
+        assert.match(admin, /<span class="user-email[^"]*">an@example.test<\/span>/);
+        const removeButtons = [
+          ...admin.matchAll(/<button[^>]*class="icon-action danger[^"]*"[^>]*>[\s\S]*?<\/button>/g),
+        ];
+        assert.equal(removeButtons.length, membersAdmin.members.length);
+        for (const [index, [button]] of removeButtons.entries()) {
+          assert.ok(
+            button.includes(
+              `aria-label="${text('adminProjects.members.removeNamed', { name: membersAdmin.members[index].display_name })}"`,
+            ),
+          );
+          assert.ok(button.includes(`title="${text('adminProjects.members.remove')}"`));
+          assert.match(button, /<svg\b/);
+          assert.equal(button.replace(/<[^>]*>/g, '').trim(), '');
+        }
         assert.ok(admin.includes(text('adminProjects.members.inactive')));
         assert.ok(
           admin.includes(

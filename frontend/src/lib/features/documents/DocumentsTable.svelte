@@ -14,12 +14,18 @@
     hasMore,
     onretry,
     onloadmore,
-    emptyAction,
+    emptyHint,
     showLibrary = false,
     libraryHeader,
     statusHeader,
     keepHeader = false,
+    compact = false,
   }: {
+    /**
+     * A short preview inside another page (the project overview): no count footer and
+     * no minimum frame height. The caller shows it only when there are rows.
+     */
+    compact?: boolean;
     // Rows of any library. The Library column is shown only when several libraries are mixed.
     items: LibraryDocument[];
     loaded: boolean;
@@ -31,7 +37,8 @@
     hasMore: boolean;
     onretry: () => void;
     onloadmore: () => void;
-    emptyAction?: Snippet;
+    /** Extra line under the empty-library message; never shown for a filtered empty result. */
+    emptyHint?: string;
     showLibrary?: boolean;
     /** Library column header, such as a filter menu; the plain column name otherwise. */
     libraryHeader?: Snippet;
@@ -45,9 +52,10 @@
   } = $props();
 
   const showTable = $derived(items.length > 0 || (keepHeader && loaded && !error));
+  const showEmpty = $derived(!items.length && loaded && !loading && !error);
 
-  // Column widths in percent: Title, (Library), Format, Status, Added, Uploader.
-  const widths = $derived(showLibrary ? [25, 17, 11, 17, 15, 15] : [34, 10, 20, 18, 18]);
+  // Column widths in percent: Title (with its format badge), (Library), Status, Added, Uploader.
+  const widths = $derived(showLibrary ? [36, 20, 16, 14, 14] : [46, 20, 17, 17]);
 
   const dateFormatter = $derived(
     new Intl.DateTimeFormat($i18n.locale, {
@@ -89,104 +97,119 @@
   <p class="notice" class:idle={!(loading || loadingMore)} role="status">
     {#if loading || loadingMore}{$i18n.t('documents.loading')}{/if}
   </p>
-  {#if showTable}
-    <table>
-      <caption class="sr-only">{$i18n.t('documents.tableCaption')}</caption>
-      <colgroup>
-        {#each widths as width, index (index)}
-          <col style="width: {width}%" />
-        {/each}
-      </colgroup>
-      <thead
-        ><tr>
-          <th scope="col">{$i18n.t('documents.columns.title')}</th>
-          {#if showLibrary}
-            <th scope="col"
-              >{#if libraryHeader}{@render libraryHeader()}{:else}{$i18n.t(
-                  'documents.columns.library',
-                )}{/if}</th
-            >
-          {/if}
-          <th scope="col">{$i18n.t('documents.columns.format')}</th>
-          <th scope="col"
-            >{#if statusHeader}{@render statusHeader()}{:else}{$i18n.t(
-                'documents.columns.status',
-              )}{/if}</th
-          >
-          <th scope="col">{$i18n.t('documents.columns.uploadedAt')}</th>
-          <th scope="col">{$i18n.t('documents.columns.uploader')}</th>
-        </tr></thead
-      >
-      <tbody>
-        {#each items as document (document.document_id)}
-          <tr>
-            <td>
-              <span class="title"
-                ><Icon name="documents" size={18} /><span>{document.title}</span></span
-              >
-            </td>
-            {#if showLibrary}
-              <td>
-                {#if document.library.type === 'project'}
-                  <span class="library" title={document.library.project.name}>
-                    <span class="library-name">{document.library.project.name}</span>
-                    {#if document.library.project.archived}
-                      <span class="badge">{$i18n.t('documents.libraries.archived')}</span>
-                    {/if}
-                  </span>
-                {:else}
-                  {$i18n.t('documents.libraries.company')}
+  {#if showTable || showEmpty}
+    <!-- Only the rows scroll: the header row sticks to the top of this frame. -->
+    <div class="frame" class:compact>
+      <div class="scroll">
+        {#if showTable}
+          <table>
+            <caption class="sr-only">{$i18n.t('documents.tableCaption')}</caption>
+            <colgroup>
+              {#each widths as width, index (index)}
+                <col style="width: {width}%" />
+              {/each}
+            </colgroup>
+            <thead
+              ><tr>
+                <th scope="col">{$i18n.t('documents.columns.title')}</th>
+                {#if showLibrary}
+                  <th scope="col"
+                    >{#if libraryHeader}{@render libraryHeader()}{:else}{$i18n.t(
+                        'documents.columns.library',
+                      )}{/if}</th
+                  >
                 {/if}
-              </td>
-            {/if}
-            <td>{format(document)}</td>
-            <td>
-              <span class="status" data-status={document.status}>
-                <span class="dot" aria-hidden="true"></span>
-                {$i18n.t(`upload.status.${document.status}`)}
-              </span>
-              {#if document.status === 'failed' && safeErrorCode(document.error_code)}
-                <small class="error-code">
-                  {$i18n.t('upload.errorCode', { code: safeErrorCode(document.error_code) })}
-                </small>
-              {/if}
-            </td>
-            <td
-              ><time
-                datetime={document.uploaded_at}
-                title={fullDateFormatter.format(new Date(document.uploaded_at))}
-              >
-                {dateFormatter.format(new Date(document.uploaded_at))}
-              </time></td
+                <th scope="col"
+                  >{#if statusHeader}{@render statusHeader()}{:else}{$i18n.t(
+                      'documents.columns.status',
+                    )}{/if}</th
+                >
+                <th scope="col">{$i18n.t('documents.columns.uploadedAt')}</th>
+                <th scope="col">{$i18n.t('documents.columns.uploader')}</th>
+              </tr></thead
             >
-            <td>
-              {#if document.uploader?.display_name.trim()}
-                {document.uploader.display_name}
-              {:else}
-                <span class="missing">{$i18n.t('documents.uploaderUnavailable')}</span>
-              {/if}
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
+            <tbody>
+              {#each items as document (document.document_id)}
+                <tr>
+                  <td>
+                    <span class="title"
+                      ><Icon name="documents" size={18} /><span
+                        class="title-text"
+                        title={document.title}>{document.title}</span
+                      ><span class="format">{format(document)}</span></span
+                    >
+                  </td>
+                  {#if showLibrary}
+                    <td>
+                      {#if document.library.type === 'project'}
+                        <span class="library" title={document.library.project.name}>
+                          <span class="library-name">{document.library.project.name}</span>
+                          {#if document.library.project.archived}
+                            <span class="badge">{$i18n.t('documents.libraries.archived')}</span>
+                          {/if}
+                        </span>
+                      {:else}
+                        {$i18n.t('documents.libraries.company')}
+                      {/if}
+                    </td>
+                  {/if}
+                  <td>
+                    <span class="status" data-status={document.status}>
+                      <span class="dot" aria-hidden="true"></span>
+                      {$i18n.t(`upload.status.${document.status}`)}
+                    </span>
+                    {#if document.status === 'failed' && safeErrorCode(document.error_code)}
+                      <small class="error-code">
+                        {$i18n.t('upload.errorCode', { code: safeErrorCode(document.error_code) })}
+                      </small>
+                    {/if}
+                  </td>
+                  <td
+                    ><time
+                      datetime={document.uploaded_at}
+                      title={fullDateFormatter.format(new Date(document.uploaded_at))}
+                    >
+                      {dateFormatter.format(new Date(document.uploaded_at))}
+                    </time></td
+                  >
+                  <td>
+                    {#if document.uploader?.display_name.trim()}
+                      {document.uploader.display_name}
+                    {:else}
+                      <span class="missing">{$i18n.t('documents.uploaderUnavailable')}</span>
+                    {/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+        {#if showEmpty}
+          <div class="empty-state">
+            <Icon name="documents" size={24} />
+            <p class="empty">{$i18n.t(filtered ? 'documents.noResults' : 'documents.empty')}</p>
+            <!-- Only a truly empty library shows the hint, never a filtered empty result. -->
+            {#if !filtered && emptyHint}<p class="empty-hint">{emptyHint}</p>{/if}
+          </div>
+        {/if}
+      </div>
+    </div>
   {/if}
-  {#if !items.length && loaded && !loading && !error}
-    <p class="empty">{$i18n.t(filtered ? 'documents.noResults' : 'documents.empty')}</p>
-    <!-- Only a truly empty library shows the caller's action, never a filtered empty result. -->
-    {#if !filtered && emptyAction}{@render emptyAction()}{/if}
-  {/if}
-  {#if hasMore && items.length}
-    <div class="pagination">
-      <button
-        type="button"
-        class="text-button"
-        disabled={loading || loadingMore}
-        onclick={onloadmore}
-      >
-        {$i18n.t('documents.loadMore')}
-        <Icon name="chevron-down" size={16} />
-      </button>
+  {#if items.length && !compact}
+    <!-- Below the frame, not part of the table. -->
+    <div class="footer">
+      <span>{$i18n.t('documents.shownCount', { count: items.length })}</span>
+      {#if hasMore}
+        <button
+          type="button"
+          class="text-button"
+          disabled={loading || loadingMore}
+          onclick={onloadmore}
+        >
+          {$i18n.t('documents.loadMore')}
+          <Icon name="chevron-down" size={16} />
+        </button>
+      {/if}
     </div>
   {/if}
 </div>
@@ -198,6 +221,49 @@
     --status-running: #85b7eb;
     --status-ready: #97c459;
     --status-failed: var(--error);
+    /* Fill the space the view gives, so only the frame below scrolls. */
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .frame {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 200px;
+    /* A view that is not height-bound (the project page) caps the frame with this. */
+    max-height: var(--documents-frame-max-height, none);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .frame.compact {
+    min-height: 0;
+  }
+  /* Same thin scrollbar as the sidebar. */
+  .scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    /* A collapsed border would scroll away from a sticky cell; the shadow stays with it. */
+    border-bottom: 0;
+    background: var(--surface);
+    box-shadow: inset 0 -1px 0 var(--border);
+  }
+  tbody tr:hover td {
+    background: var(--soft);
+  }
+  tbody tr:last-child td {
+    border-bottom: 0;
   }
   :global(.workspace-shell[data-theme='light']) .list {
     --status-running: #185fa5;
@@ -236,12 +302,28 @@
   .title {
     display: flex;
     gap: 0.5rem;
-    align-items: flex-start;
+    align-items: center;
+    min-width: 0;
   }
   .title :global(svg) {
     flex: none;
-    margin-top: 1px;
     color: var(--muted);
+  }
+  /* Long titles end with an ellipsis; the full title is in the tooltip. */
+  .title-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .format {
+    flex: none;
+    padding: 0 0.375rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
   }
   .status {
     /* Block-level flex aligns with plain text cells; inline-flex sat lower. */
@@ -298,6 +380,7 @@
   }
   .error {
     display: flex;
+    flex: none;
     align-items: center;
     gap: 0.5rem;
     margin-bottom: 0.75rem;
@@ -314,24 +397,48 @@
     color: var(--error);
     text-decoration: underline;
   }
-  .notice,
-  .empty {
+  .notice {
+    flex: none;
+    min-height: 1.6em;
+    margin-block: 0.5rem;
     color: var(--muted);
     line-height: 1.6;
   }
-  .notice {
-    min-height: 1.6em;
-    margin-block: 0.5rem;
+  .empty-state {
+    display: grid;
+    justify-items: center;
+    gap: 0.25rem;
+    padding: 2.5rem 1rem;
+    text-align: center;
+  }
+  .empty-state :global(svg) {
+    color: var(--muted);
+  }
+  .empty {
+    margin: 0.25rem 0 0;
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .empty-hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
   }
   /* Keep the live region in the DOM, but take no space while idle. */
   .notice.idle {
     min-height: 0;
     margin: 0;
   }
-  .pagination {
+  .footer {
     display: flex;
-    justify-content: center;
-    padding-block: 0.75rem;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 44px;
+    padding: 0.25rem 0 0 0.25rem;
+    color: var(--muted);
+    font-size: 13px;
   }
   button {
     display: inline-flex;

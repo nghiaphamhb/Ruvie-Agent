@@ -207,7 +207,8 @@ try {
     await page.locator('.system-settings .settings-tabs').getAttribute('aria-orientation'),
     'vertical',
   );
-  const parent = await page.getByRole('button', { name: 'Kết nối AI', exact: true }).boundingBox();
+  const parent = await page.locator('.settings-tabs .group-label').boundingBox();
+  assert.equal(await page.locator('.settings-tabs .group-label').textContent(), 'Kết nối AI');
   const child = await page.locator('.connection-child').first().boundingBox();
   assert.ok(child.x > parent.x && child.y > parent.y, 'children are indented below the category');
   const tabs = await page
@@ -220,9 +221,11 @@ try {
       .evaluate((el) => getComputedStyle(el).borderLeftWidth),
     '1px',
   );
-  await page.getByRole('button', { name: 'Kết nối AI', exact: true }).click();
-  assert.equal(await page.locator('.connection-child').first().isVisible(), false);
-  await page.getByRole('button', { name: 'Kết nối AI', exact: true }).click();
+  assert.equal(
+    await page.locator('.settings-tabs [aria-expanded]').count(),
+    0,
+    'the connections group is a fixed label, not a collapsible control',
+  );
   assert.equal(
     await embed.locator('.models').evaluate((el) => getComputedStyle(el).scrollbarWidth),
     'thin',

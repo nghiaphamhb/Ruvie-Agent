@@ -17,6 +17,7 @@ const mime = {
   '.svg': 'image/svg+xml',
 };
 const streams = [];
+const listCounts = { description: '', member_count: 1, document_count: 0 };
 const historyChats = new Map(
   Array.from({ length: 25 }, (_, index) => {
     const id = 'sidebar-fixture-' + index;
@@ -158,8 +159,8 @@ try {
           projectMode === 'empty'
             ? []
             : [
-                { id: 'p1', code: 'ALPHA', name: 'Alpha project', archived: false },
-                { id: 'p2', code: 'BETA', name: 'Beta project', archived: false },
+                { id: 'p1', code: 'ALPHA', name: 'Alpha project', archived: false, ...listCounts },
+                { id: 'p2', code: 'BETA', name: 'Beta project', archived: false, ...listCounts },
               ],
       });
     }

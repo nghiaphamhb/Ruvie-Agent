@@ -71,6 +71,45 @@ class MemberProjectApiTests(unittest.TestCase):
         self.sql("UPDATE users SET system_role = 'user' WHERE id = 'chief'")
         self.assertEqual(self.codes(self.chief), [])
 
+    def test_list_items_carry_description_and_readable_counts(self):
+        self.sql("UPDATE projects SET description = 'Alpha docs' WHERE id = 'project-alpha'")
+        self.sql("INSERT INTO projects (id, code, name) VALUES ('project-empty', 'empty', 'Empty')")
+        with self.factory() as db:
+            db.add(Membership(id="membership-beta-alpha", user_id="beta", project_id="project-alpha"))
+            insert_document(db, "doc-alpha-1", "project", "project-alpha")
+            insert_document(db, "doc-alpha-2", "project", "project-alpha", upload_request_id="alpha-2")
+            insert_job(db, "doc-alpha-2", "ready")
+            insert_document(db, "doc-company", "company", None, upload_request_id="company")
+            insert_document(db, "doc-beta", "project", "project-beta", upload_request_id="beta")
+            db.commit()
+
+        alpha_item = {"id": "project-alpha", "code": "alpha", "name": "Alpha project", "archived": False,
+                      "description": "Alpha docs", "member_count": 2, "document_count": 2}
+        # Company documents and other projects' documents are never counted.
+        member_view = self.get("/projects", self.alpha)
+        self.assertEqual(member_view.status_code, 200, member_view.text)
+        self.assertEqual(member_view.json(), {"items": [alpha_item]})
+
+        admin_items = {item["id"]: item for item in self.get("/projects", self.chief).json()["items"]}
+        self.assertEqual(admin_items["project-alpha"], alpha_item)
+        self.assertEqual((admin_items["project-beta"]["member_count"],
+                          admin_items["project-beta"]["document_count"]), (1, 1))
+        self.assertEqual((admin_items["project-empty"]["description"], admin_items["project-empty"]["member_count"],
+                          admin_items["project-empty"]["document_count"]), ("", 0, 0))
+
+        # An archived project keeps its counts in the administrator's list.
+        self.sql("UPDATE projects SET archived_at = now() WHERE id = 'project-alpha'")
+        archived = {item["id"]: item for item in self.get("/projects", self.chief).json()["items"]}
+        self.assertEqual(archived["project-alpha"], {**alpha_item, "archived": True})
+
+    def test_inactive_user_gets_no_project_counts(self):
+        self.sql("UPDATE users SET is_active = false WHERE id = 'alpha'")
+        response = self.get("/projects", self.alpha)
+        self.assertIn(response.status_code, (200, 401))
+        if response.status_code == 200:
+            self.assertEqual(response.json(), {"items": []})
+        self.assertNotIn("document_count", response.text)
+
     def test_overview_counts_readable_documents_by_state(self):
         with self.factory() as db:
             db.add(Membership(id="membership-beta-alpha", user_id="beta", project_id="project-alpha"))

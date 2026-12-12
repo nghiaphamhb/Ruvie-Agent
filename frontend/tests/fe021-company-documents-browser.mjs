@@ -53,9 +53,9 @@ try {
   });
   await mkdir(new URL('../../logs/fe021/', import.meta.url), { recursive: true });
   for (const [locale, caption] of [
-    ['vi-VN', 'Kho tài liệu'],
+    ['vi-VN', 'Kho tÃ i liá»‡u'],
     ['en-US', 'Document library'],
-    ['ru-RU', 'Библиотека документов'],
+    ['ru-RU', 'Ð‘Ð¸Ð±Ð»Ð¸Ð¾Ñ‚ÐµÐºÐ° Ð´Ð¾ÐºÑƒÐ¼ÐµÐ½Ñ‚Ð¾Ð²'],
   ]) {
     const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, locale });
     const page = await context.newPage();
@@ -171,11 +171,11 @@ try {
       .waitFor();
     await section.locator('tbody tr').waitFor();
     assert.deepEqual(requests.at(-1), { query: 'VPN', status: 'ready', cursor: null });
-    await section.locator('.pagination button').click();
+    await section.locator('.footer button').click();
     await section.getByText('VPN second guide', { exact: true }).waitFor();
     assert.equal(await section.locator('tbody tr').count(), 2);
     assert.deepEqual(requests.at(-1), { query: 'VPN', status: 'ready', cursor: 'page-2' });
-    assert.equal(await section.locator('.pagination button').count(), 0);
+    assert.equal(await section.locator('.footer button').count(), 0);
     checks++;
 
     await page.locator('.sidebar-brand').click();
@@ -183,7 +183,9 @@ try {
     await page
       .getByRole('navigation')
       .getByRole('button', {
-        name: { 'vi-VN': 'Tài liệu', 'en-US': 'Documents', 'ru-RU': 'Документы' }[locale],
+        name: { 'vi-VN': 'TÃ i liá»‡u', 'en-US': 'Documents', 'ru-RU': 'Ð”Ð¾ÐºÑƒÐ¼ÐµÐ½Ñ‚Ñ‹' }[
+          locale
+        ],
         exact: true,
       })
       .click();
@@ -723,8 +725,9 @@ try {
               (await section.locator('.empty-hint').textContent()).trim(),
               catalog['documents.emptyAdminHint'],
             );
-            assert.equal(await add.count(), 2);
-            await add.nth(1).click();
+            // The empty library adds no second button; the header button opens the dialog.
+            assert.equal(await add.count(), 1);
+            await add.first().click();
             await dialog.waitFor({ state: 'visible' });
             adminChecks++;
           }

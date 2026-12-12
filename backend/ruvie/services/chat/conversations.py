@@ -42,10 +42,15 @@ class ConversationService:
 
     @staticmethod
     def metadata(chat: ChatConversation, project: dict | None = None) -> dict:
-        """Serialize public conversation metadata; ``project`` comes from ``_projects``."""
+        """Serialize public conversation metadata; ``project`` comes from ``_projects``.
+
+        ``general`` is true for a conversation that belongs to no project, which uses
+        the company library only. It tells such a conversation apart from a project
+        conversation whose ``project`` is null because the owner can no longer open it.
+        """
         return dict(id=chat.id, title=chat.title, version=chat.version,
                     created_at=chat.created_at.isoformat(), updated_at=chat.updated_at.isoformat(),
-                    project=project)
+                    project=project, general=chat.project_id is None)
 
     def _projects(self, owner: str, chats: list[ChatConversation]) -> dict[str, dict]:
         """Load the public project of each conversation with one query.
@@ -108,17 +113,31 @@ class ConversationService:
             ChatGenerationAttempt.lease_expires_at <= now,
         ).values(state='interrupted', finished_at=now, error_code='generation_interrupted'))
 
-    def list(self, owner: str, *, limit=30, cursor=None, project_id: str | None = None) -> dict:
+    def list(self, owner: str, *, limit=30, cursor=None, project_id: str | None = None,
+             general: bool = False) -> dict:
         """Return metadata only, ordered by activity and ID with an owner-filtered cursor.
 
-        ``project_id`` only narrows the owner's own conversations; it needs no project
-        access because nothing outside the owner's history is returned.
+        Args:
+            owner: Trusted session identity; only this user's conversations are listed.
+            limit: Page size from 1 to 100.
+            cursor: ``next_cursor`` from the previous page of the same filter.
+            project_id: Keep only conversations of this project. It only narrows the
+                owner's own history, so it needs no project access.
+            general: Keep only general conversations (no project, company library only).
+
+        Raises:
+            ConversationError: 422 ``invalid_limit``, ``invalid_cursor``, or
+                ``invalid_filter`` when both ``project_id`` and ``general`` are given.
         """
         if not 1 <= limit <= 100:
             raise ConversationError(422, 'invalid_limit')
+        if general and project_id is not None:
+            raise ConversationError(422, 'invalid_filter')
         statement = select(ChatConversation).where(ChatConversation.owner_user_id == owner)
         if project_id is not None:
             statement = statement.where(ChatConversation.project_id == project_id)
+        elif general:
+            statement = statement.where(ChatConversation.project_id.is_(None))
         if cursor:
             try:
                 stamp, identity = decode_cursor(cursor)

@@ -3,6 +3,7 @@
   import { i18n } from '../../i18n/index.ts';
   import Icon from '../../shared/Icon.svelte';
   import DocumentsView from '../documents/DocumentsView.svelte';
+  import DocumentsTable from '../documents/DocumentsTable.svelte';
   import type { LibraryRef } from '../documents/documents-api.ts';
   import type { createDocumentsState } from '../documents/documents-state.svelte.ts';
   import type { createProjectPageState } from './project-page-state.svelte.ts';
@@ -30,7 +31,10 @@
     onnewchat,
     conversations,
     onopenconversation,
+    currentUserId,
   }: {
+    /** The signed-in user's ID, to mark their own row in the members table. Display only. */
+    currentUserId?: string;
     /** The user's own conversations in this project; the tab is shown only when given. */
     conversations?: ReturnType<typeof createConversationListState>;
     /** Open one conversation in Chat. */
@@ -70,12 +74,16 @@
   const counts = $derived(page.overview?.documents);
   const statuses = ['ready', 'running', 'pending', 'failed'] as const;
 
-  /** Return a failed document's error code only when it is a short machine code safe to show. */
-  function safeErrorCode(document: { status: string; error_code: string | null }) {
-    const code = document.error_code;
-    return document.status === 'failed' && code !== null && /^[a-z0-9_]{1,64}$/.test(code)
-      ? code
-      : null;
+  /** First letter of a display name for its avatar (a whole emoji or accented letter). */
+  function initial(name: string) {
+    return (Array.from(name.trim())[0] ?? '?').toLocaleUpperCase($i18n.locale);
+  }
+
+  /** Open a tab from inside a panel and move focus to its tab button. */
+  async function selectTab(tab: Tab) {
+    activeTab = tab;
+    await tick();
+    tabButtons[tab]?.focus();
   }
 
   let addOpen = $state(false);
@@ -107,6 +115,30 @@
     }),
   );
 
+  const timeFormatter = $derived(
+    new Intl.DateTimeFormat($i18n.locale, { hour: '2-digit', minute: '2-digit' }),
+  );
+  const thisYearFormatter = $derived(
+    new Intl.DateTimeFormat($i18n.locale, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+  );
+
+  /**
+   * Short date for a conversation row: "today, 14:20", the day and month this year, and
+   * the full date for older years. The cell's tooltip always shows the full date.
+   */
+  function compactDate(value: string, now = new Date()): string {
+    const date = new Date(value);
+    if (date.toDateString() === now.toDateString())
+      return $i18n.t('projectPage.conversations.today', { time: timeFormatter.format(date) });
+    if (date.getFullYear() === now.getFullYear()) return thisYearFormatter.format(date);
+    return dateTimeFormatter.format(date);
+  }
+
   onMount(() => {
     if (!page.loaded && !page.loading) void page.reload();
   });
@@ -131,6 +163,18 @@
     tabButtons[activeTab]?.focus();
   }
 </script>
+
+<!-- Name cell: initial avatar, name ("you" on the current user's row), email below. -->
+{#snippet memberCell(id: string, name: string, email: string | null | undefined)}
+  <span class="user-cell"
+    ><span class="avatar" aria-hidden="true">{initial(name)}</span><span class="user-text"
+      ><span class="user-name"
+        >{name}{#if id === currentUserId}<span class="you">{` (${$i18n.t('admin.you')})`}</span
+          >{/if}</span
+      >{#if email}<span class="user-email">{email}</span>{/if}</span
+    ></span
+  >
+{/snippet}
 
 <section class="project-page" aria-labelledby="project-heading">
   <button class="back" type="button" onclick={onback}>
@@ -223,42 +267,33 @@
           {/each}
         </ul>
 
-        <h2>{$i18n.t('projectPage.latestDocuments')}</h2>
+        <div class="section-head">
+          <h2>{$i18n.t('projectPage.latestDocuments')}</h2>
+          {#if page.latest.length}
+            <button
+              class="secondary all-documents"
+              type="button"
+              onclick={() => selectTab('documents')}
+              >{$i18n.t('projectPage.allDocuments')}<Icon name="chevron-right" size={16} /></button
+            >
+          {/if}
+        </div>
         {#if page.latest.length}
-          <table class="latest">
-            <thead>
-              <tr>
-                <th scope="col">{$i18n.t('documents.columns.title')}</th>
-                <th scope="col">{$i18n.t('documents.columns.status')}</th>
-                <th scope="col">{$i18n.t('documents.columns.uploadedAt')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each page.latest as document (document.document_id)}
-                {@const errorCode = safeErrorCode(document)}
-                <tr>
-                  <td class="title">{document.title}</td>
-                  <td>
-                    <span class="status" data-status={document.status}
-                      ><span class="dot" aria-hidden="true"></span>{$i18n.t(
-                        `upload.status.${document.status}`,
-                      )}</span
-                    >
-                    {#if errorCode}
-                      <small class="error-code"
-                        >{$i18n.t('upload.errorCode', { code: errorCode })}</small
-                      >
-                    {/if}
-                  </td>
-                  <td
-                    ><time datetime={document.uploaded_at}
-                      >{dateFormatter.format(new Date(document.uploaded_at))}</time
-                    ></td
-                  >
-                </tr>
-              {/each}
-            </tbody>
-          </table>
+          <!-- The same table as the Documents tab, as a short preview. -->
+          <div class="latest">
+            <DocumentsTable
+              items={page.latest}
+              loaded
+              loading={false}
+              loadingMore={false}
+              error={null}
+              filtered={false}
+              hasMore={false}
+              onretry={() => page.reload()}
+              onloadmore={() => {}}
+              compact
+            />
+          </div>
         {:else}
           <p class="muted">{$i18n.t('projectPage.noDocuments')}</p>
         {/if}
@@ -296,25 +331,39 @@
             {@render newChatButton()}
           </div>
           <div class="conversation-table">
-            <div class="conversation-head" aria-hidden="true">
-              <span>{$i18n.t('history.columns.title')}</span>
-              <span class="updated">{$i18n.t('history.columns.updated')}</span>
-            </div>
-            <ul>
-              {#each conversations.conversations as item (item.id)}
-                <li>
-                  <button
-                    class="conversation-link"
-                    type="button"
-                    title={item.title}
-                    onclick={() => onopenconversation?.(item.id)}>{item.title}</button
-                  >
-                  <time class="updated" datetime={item.updated_at}
-                    >{dateTimeFormatter.format(new Date(item.updated_at))}</time
-                  >
-                </li>
-              {/each}
-            </ul>
+            <table>
+              <caption class="visually-hidden">{$i18n.t('projectPage.tabs.conversations')}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{$i18n.t('history.columns.title')}</th>
+                  <th scope="col" class="updated">{$i18n.t('history.columns.updated')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each conversations.conversations as item (item.id)}
+                  <tr>
+                    <td>
+                      <button
+                        class="conversation-link"
+                        type="button"
+                        title={item.title}
+                        onclick={() => onopenconversation?.(item.id)}
+                        ><Icon name="chat" size={16} /><span class="conversation-title"
+                          >{item.title}</span
+                        ></button
+                      >
+                    </td>
+                    <td class="updated">
+                      <time
+                        datetime={item.updated_at}
+                        title={dateTimeFormatter.format(new Date(item.updated_at))}
+                        >{compactDate(item.updated_at)}</time
+                      >
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
             {#if conversations.listCursor}
               <button
                 class="more"
@@ -336,6 +385,14 @@
       {:else if membersAdmin}
         <div class="member-tools">
           <p class="sr-only" role="status">{memberNotice}</p>
+          {#if membersAdmin.members.length}
+            <span class="muted member-count"
+              >{$i18n.t('projectPage.members.count', { count: membersAdmin.members.length })}</span
+            >
+          {/if}
+          {#if page.overview.archived}
+            <span class="muted">{$i18n.t('adminProjects.members.archivedHint')}</span>
+          {/if}
           <button
             class="add"
             type="button"
@@ -345,9 +402,6 @@
             <Icon name="plus" size={18} />
             {$i18n.t('adminProjects.members.addTitle')}
           </button>
-          {#if page.overview.archived}
-            <span class="muted">{$i18n.t('adminProjects.members.archivedHint')}</span>
-          {/if}
         </div>
         {#if membersAdmin.error && !membersAdmin.members.length}
           <p class="error" role="alert">
@@ -359,52 +413,59 @@
         {:else if membersAdmin.loading && !membersAdmin.loaded}
           <p role="status">{$i18n.t('adminProjects.working')}</p>
         {:else if membersAdmin.members.length}
-          <table class="members">
-            <caption class="visually-hidden">{$i18n.t('projectPage.tabs.members')}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{$i18n.t('projectPage.members.name')}</th>
-                <th scope="col">{$i18n.t('projectPage.members.email')}</th>
-                <th scope="col">{$i18n.t('adminProjects.members.account')}</th>
-                <th scope="col">{$i18n.t('adminProjects.members.addedAt')}</th>
-                <th scope="col"
-                  ><span class="visually-hidden">{$i18n.t('adminProjects.columns.actions')}</span
-                  ></th
-                >
-              </tr>
-            </thead>
-            <tbody>
-              {#each membersAdmin.members as member (member.id)}
+          <div class="members-frame">
+            <table class="members admin">
+              <caption class="visually-hidden">{$i18n.t('projectPage.tabs.members')}</caption>
+              <thead>
                 <tr>
-                  <td>{member.display_name}</td>
-                  <td>{member.email}</td>
-                  <td class:muted={!member.is_active}>
-                    {$i18n.t(
-                      member.is_active
-                        ? 'adminProjects.members.active'
-                        : 'adminProjects.members.inactive',
-                    )}
-                  </td>
-                  <td>
-                    <time datetime={member.added_at}
-                      >{dateFormatter.format(new Date(member.added_at))}</time
-                    >
-                  </td>
-                  <td class="row-actions">
-                    <button
-                      type="button"
-                      disabled={membersAdmin.busy !== null}
-                      aria-label={$i18n.t('adminProjects.members.removeNamed', {
-                        name: member.display_name,
-                      })}
-                      onclick={() => (removing = member)}
-                      >{$i18n.t('adminProjects.members.remove')}</button
-                    >
-                  </td>
+                  <th scope="col">{$i18n.t('projectPage.members.name')}</th>
+                  <th scope="col">{$i18n.t('adminProjects.members.account')}</th>
+                  <th scope="col">{$i18n.t('adminProjects.members.addedAt')}</th>
+                  <th scope="col"
+                    ><span class="visually-hidden">{$i18n.t('adminProjects.columns.actions')}</span
+                    ></th
+                  >
                 </tr>
-              {/each}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {#each membersAdmin.members as member (member.id)}
+                  <tr class:inactive={!member.is_active}>
+                    <td>{@render memberCell(member.id, member.display_name, member.email)}</td>
+                    <td>
+                      <span class="with-icon account" class:active={member.is_active}
+                        ><Icon
+                          name={member.is_active ? 'circle-check' : 'lock'}
+                          size={16}
+                        />{$i18n.t(
+                          member.is_active
+                            ? 'adminProjects.members.active'
+                            : 'adminProjects.members.inactive',
+                        )}</span
+                      >
+                    </td>
+                    <td class="muted">
+                      <time datetime={member.added_at}
+                        >{dateFormatter.format(new Date(member.added_at))}</time
+                      >
+                    </td>
+                    <td class="row-actions">
+                      <button
+                        class="icon-action danger"
+                        type="button"
+                        disabled={membersAdmin.busy !== null}
+                        aria-label={$i18n.t('adminProjects.members.removeNamed', {
+                          name: member.display_name,
+                        })}
+                        title={$i18n.t('adminProjects.members.remove')}
+                        onclick={() => (removing = member)}
+                        ><Icon name="user-minus" size={18} /></button
+                      >
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
         {:else}
           <p class="muted">{$i18n.t('projectPage.members.empty')}</p>
         {/if}
@@ -434,23 +495,32 @@
         />
       {:else}
         {#if page.members.length}
-          <table class="members">
-            <caption class="visually-hidden">{$i18n.t('projectPage.tabs.members')}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{$i18n.t('projectPage.members.name')}</th>
-                {#if canAdmin}<th scope="col">{$i18n.t('projectPage.members.email')}</th>{/if}
-              </tr>
-            </thead>
-            <tbody>
-              {#each page.members as member (member.id)}
+          <p class="muted member-count">
+            {$i18n.t('projectPage.members.count', { count: page.members.length })}
+          </p>
+          <div class="members-frame">
+            <table class="members">
+              <caption class="visually-hidden">{$i18n.t('projectPage.tabs.members')}</caption>
+              <thead>
                 <tr>
-                  <td>{member.display_name}</td>
-                  {#if canAdmin}<td>{member.email ?? ''}</td>{/if}
+                  <th scope="col">{$i18n.t('projectPage.members.name')}</th>
                 </tr>
-              {/each}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {#each page.members as member (member.id)}
+                  <tr>
+                    <td
+                      >{@render memberCell(
+                        member.id,
+                        member.display_name,
+                        canAdmin ? member.email : null,
+                      )}</td
+                    >
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
         {:else}
           <p class="muted">{$i18n.t('projectPage.members.empty')}</p>
         {/if}
@@ -520,17 +590,17 @@
     margin-left: auto;
     align-self: center;
     padding: 6px 14px;
-    border: 1px solid var(--accent);
+    /* White button like the other project page actions (mockup 2026-12-12). */
+    border: 1px solid var(--border);
     border-radius: 8px;
-    background: var(--accent);
-    color: var(--send-ink);
+    background: var(--surface);
+    color: var(--ink);
     font: inherit;
     font-size: 14px;
     cursor: pointer;
   }
   .new-chat:hover:not(:disabled) {
-    border-color: var(--accent-hover);
-    background: var(--accent-hover);
+    background: var(--soft);
   }
   .new-chat:disabled {
     cursor: not-allowed;
@@ -645,37 +715,24 @@
   [data-status='failed'] .dot {
     background: var(--status-failed);
   }
-  .latest .status[data-status='failed'] {
-    color: var(--error);
+  /* "Latest documents" heading with the link to the Documents tab on the right. */
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 28px 0 12px;
   }
-  .error-code {
-    display: block;
-    padding-left: calc(8px + 0.5rem);
-    color: var(--muted);
-    font-size: 12px;
+  .section-head h2 {
+    margin: 0;
+  }
+  .all-documents {
+    min-height: 32px;
+    padding: 4px 10px 4px 12px;
+    font-size: 13px;
   }
   .latest {
-    width: 100%;
-    table-layout: fixed;
-    border-collapse: collapse;
-  }
-  .latest th {
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 600;
-    text-align: left;
-  }
-  .latest th:nth-child(2) {
-    width: 200px;
-  }
-  .latest th:nth-child(3) {
-    width: 120px;
-  }
-  .latest th,
-  .latest td {
-    padding: 10px 12px 10px 0;
-    border-bottom: 1px solid var(--border);
-    vertical-align: top;
+    display: flex;
   }
   /* My conversations tab: toolbar, bordered list and empty state (mockup 2026-12-11). */
   .conversation-tools {
@@ -711,49 +768,50 @@
     border: 1px solid var(--border);
     border-radius: 4px;
   }
-  .conversation-table ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
+  .conversation-table {
+    overflow: hidden;
+    background: var(--surface);
   }
-  .conversation-head,
-  .conversation-table li {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 0 12px 0 4px;
+  .conversation-table table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
   }
-  .conversation-head {
-    min-height: 36px;
-    padding-left: 12px;
+  .conversation-table th {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
     color: var(--muted);
-    font-size: 12px;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
   }
-  .conversation-head span:first-child {
-    flex: 1;
+  .conversation-table td {
+    padding: 0 16px 0 8px;
+    border-bottom: 1px solid var(--border);
   }
-  .conversation-table li {
-    min-height: 44px;
-    border-top: 1px solid var(--border);
+  .conversation-table tbody tr:last-child td {
+    border-bottom: 0;
   }
-  .conversation-table li:hover {
+  .conversation-table tbody tr:hover td {
     background: var(--soft);
   }
-  .updated {
-    flex: none;
-    width: 136px;
+  .conversation-table .updated {
+    width: 160px;
+    padding-right: 16px;
     text-align: right;
   }
-  time.updated {
+  .conversation-table td.updated {
     color: var(--muted);
     font-size: 13px;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   .conversation-link {
-    flex: 1;
-    overflow: hidden;
-    min-width: 0;
-    min-height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
     padding: 6px 8px;
     border: 0;
     border-radius: 8px;
@@ -761,9 +819,17 @@
     color: var(--ink);
     font: inherit;
     text-align: left;
+    cursor: pointer;
+  }
+  .conversation-link :global(svg) {
+    flex: none;
+    color: var(--muted);
+  }
+  .conversation-title {
+    min-width: 0;
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    cursor: pointer;
   }
   .more {
     width: 100%;
@@ -799,19 +865,14 @@
   .conversation-empty .secondary {
     margin-top: 8px;
   }
-  .latest .title {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .latest time {
-    color: var(--muted);
-  }
   .member-tools {
     display: flex;
     align-items: center;
     gap: 12px;
     margin-bottom: 12px;
+  }
+  .member-tools .add {
+    margin-left: auto;
   }
   .member-tools .add,
   .row-actions button,
@@ -842,8 +903,16 @@
     clip: rect(0 0 0 0);
     white-space: nowrap;
   }
+  /* Members tables: framed like the admin Users table (mockup 2026-12-12). */
+  .members-frame {
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface);
+    overflow: hidden;
+  }
   .members {
     width: 100%;
+    table-layout: fixed;
     border-collapse: collapse;
   }
   .members th,
@@ -851,12 +920,108 @@
     padding: 10px 12px;
     border-bottom: 1px solid var(--border);
     text-align: left;
-    overflow-wrap: anywhere;
+    vertical-align: middle;
+  }
+  .members th:first-child,
+  .members td:first-child {
+    padding-left: 16px;
+  }
+  .members tbody tr:last-child td {
+    border-bottom: 0;
   }
   .members th {
     color: var(--muted);
     font-size: 13px;
     font-weight: 600;
+  }
+  .members.admin th:nth-child(2) {
+    width: 24%;
+  }
+  .members.admin th:nth-child(3) {
+    width: 18%;
+  }
+  .members.admin th:nth-child(4) {
+    width: 72px;
+  }
+  .member-count {
+    margin: 0 0 12px;
+    font-size: 13px;
+  }
+  .member-tools .member-count {
+    margin: 0;
+  }
+  .user-cell {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .avatar {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--soft);
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .user-text {
+    display: grid;
+    min-width: 0;
+  }
+  .user-name,
+  .user-email {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .user-email,
+  .you {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  tr.inactive .user-name {
+    color: var(--muted);
+  }
+  .with-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .with-icon :global(svg) {
+    flex: none;
+  }
+  .account {
+    color: #b91c1c;
+  }
+  .account.active {
+    color: #15803d;
+  }
+  :global([data-theme='dark']) .account {
+    color: #fda4af;
+  }
+  :global([data-theme='dark']) .account.active {
+    color: #86efac;
+  }
+  /* Icon-only remove, like the admin Projects row actions. */
+  .row-actions .icon-action {
+    display: inline-grid;
+    place-items: center;
+    width: 36px;
+    min-height: 36px;
+    padding: 0;
+  }
+  .row-actions .icon-action.danger {
+    color: #b91c1c;
+  }
+  :global([data-theme='dark']) .row-actions .icon-action.danger {
+    color: #fda4af;
+  }
+  .row-actions .icon-action:hover:not(:disabled) {
+    background: var(--soft);
   }
   .error {
     color: var(--error);
@@ -871,5 +1036,24 @@
     overflow: hidden;
     clip: rect(0 0 0 0);
     white-space: nowrap;
+  }
+  /*
+   * Page actions (new chat, add members): the colours and text style of "Add document"
+   * on the Documents page (DocumentsView.svelte `.primary`); sizes stay as they were.
+   * "All documents" keeps the plain surface button.
+   */
+  .new-chat,
+  .secondary:not(.all-documents),
+  .member-tools .add {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--send-ink);
+    font-weight: 600;
+  }
+  .new-chat:hover:not(:disabled),
+  .secondary:not(.all-documents):hover:not(:disabled),
+  .member-tools .add:hover:not(:disabled) {
+    border-color: var(--accent-hover);
+    background: var(--accent-hover);
   }
 </style>

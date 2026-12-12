@@ -5,6 +5,7 @@
   import type { createThemeState } from './theme.ts';
   import LanguageSelector from '../../shared/LanguageSelector.svelte';
   import ChangePasswordForm from './ChangePasswordForm.svelte';
+  import Icon from '../../shared/Icon.svelte';
   import type { UiMessage } from '../../i18n/messages.ts';
   let {
     theme,
@@ -14,6 +15,7 @@
     onexpired = () => {},
     children,
     connection = $bindable<'reply' | 'embedding'>('reply'),
+    connectionStatus = {},
   }: {
     theme: ReturnType<typeof createThemeState>;
     system?: boolean;
@@ -22,6 +24,11 @@
     onexpired?: (notice: UiMessage) => void;
     children?: Snippet;
     connection?: 'reply' | 'embedding';
+    /**
+     * Whether each organization connection has applied settings; a missing entry
+     * (not loaded yet) shows no status icon.
+     */
+    connectionStatus?: { reply?: boolean; embedding?: boolean };
   } = $props();
   const prefix = $derived(system ? 'admin-' : '');
   let selected = $state<'appearance' | 'account'>('appearance');
@@ -31,13 +38,11 @@
     selected = next;
     if (focus) document.getElementById(`settings-tab-${next}`)?.focus();
   }
-  let connectionsOpen = $state(true);
   $effect(() => {
     if (active && system) connection = 'reply';
   });
   function onTabKeydown(event: KeyboardEvent) {
     if (system) {
-      if (!connectionsOpen) return;
       let next: 'reply' | 'embedding';
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp')
         next = connection === 'reply' ? 'embedding' : 'reply';
@@ -82,14 +87,11 @@
       onkeydown={onTabKeydown}
     >
       {#if system}
-        <button
-          type="button"
-          aria-expanded={connectionsOpen}
-          aria-controls="ai-connection-tabs"
-          onclick={() => (connectionsOpen = !connectionsOpen)}>{$i18n.t('ai.connections')}</button
-        >
-        <div id="ai-connection-tabs" hidden={!connectionsOpen}>
-          {#each ['reply', 'embedding'] as child (child)}
+        <!-- A fixed group label, not a control: both connections are always listed. -->
+        <span class="group-label" id="ai-connections-label">{$i18n.t('ai.connections')}</span>
+        <div id="ai-connection-tabs" role="group" aria-labelledby="ai-connections-label">
+          {#each ['reply', 'embedding'] as const as child (child)}
+            {@const configured = connectionStatus[child]}
             <button
               class="connection-child"
               type="button"
@@ -98,8 +100,18 @@
               aria-selected={connection === child}
               aria-controls="admin-settings-llm"
               tabindex={connection === child ? 0 : -1}
-              onclick={() => (connection = child as 'reply' | 'embedding')}
-              >{$i18n.t(child === 'reply' ? 'ai.reply' : 'embedding.heading')}</button
+              onclick={() => (connection = child)}
+              ><span class="tab-name"
+                >{$i18n.t(child === 'reply' ? 'ai.reply' : 'embedding.heading')}</span
+              >{#if configured !== undefined}<span
+                  class="connection-status"
+                  class:configured
+                  title={$i18n.t(configured ? 'ai.status.configured' : 'ai.status.unconfigured')}
+                  ><Icon name={configured ? 'circle-check' : 'alert'} size={16} /><span
+                    class="visually-hidden"
+                    >{$i18n.t(configured ? 'ai.status.configured' : 'ai.status.unconfigured')}</span
+                  ></span
+                >{/if}</button
             >
           {/each}
         </div>
@@ -296,7 +308,31 @@
     margin-left: 0;
     width: 100%;
   }
-  .system-settings .settings-tabs button[aria-expanded] {
-    background: transparent;
+  .group-label {
+    padding: 11px 14px 6px;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .connection-child {
+    justify-content: space-between;
+  }
+  .tab-name {
+    min-width: 0;
+  }
+  /* Applied settings: green check; not applied yet: amber alert. */
+  .connection-status {
+    display: inline-flex;
+    flex: none;
+    color: #b45309;
+  }
+  .connection-status.configured {
+    color: #15803d;
+  }
+  :global([data-theme='dark']) .connection-status {
+    color: #fcd34d;
+  }
+  :global([data-theme='dark']) .connection-status.configured {
+    color: #86efac;
   }
 </style>

@@ -24,7 +24,21 @@ test('projects owner deduplicates reads and clears session data on disposal', as
     const first = projects.reload();
     await projects.reload();
     assert.equal(calls, 1);
-    release(json({ items: [{ id: 'p', code: 'P', name: 'Project', archived: false }] }));
+    release(
+      json({
+        items: [
+          {
+            id: 'p',
+            code: 'P',
+            name: 'Project',
+            archived: false,
+            description: '',
+            member_count: 1,
+            document_count: 0,
+          },
+        ],
+      }),
+    );
     await first;
     assert.equal(projects.projects[0].id, 'p');
     const late = projects.reload();

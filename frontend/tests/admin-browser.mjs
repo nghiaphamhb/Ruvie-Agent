@@ -114,7 +114,19 @@ try {
       return route.fulfill({ status: 204 });
     }
     if (api === '/projects')
-      return json({ items: [{ id: 'p', name: 'Project', code: 'P', archived: false }] });
+      return json({
+        items: [
+          {
+            id: 'p',
+            name: 'Project',
+            code: 'P',
+            archived: false,
+            description: '',
+            member_count: 1,
+            document_count: 0,
+          },
+        ],
+      });
     if (api === '/admin/llm/connection')
       return json({
         configured: true,
@@ -304,7 +316,11 @@ try {
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.locator('.directory .presence').getByText('Chưa cập nhật', { exact: true }).waitFor();
   assert.equal(
-    await page.getByRole('cell', { name: 'Directory User', exact: true }).isVisible(),
+    // The name cell also holds the avatar and email; match the name line itself.
+    await page
+      .locator('.directory .user-name')
+      .getByText('Directory User', { exact: true })
+      .isVisible(),
     true,
   );
   presenceFailure = false;
@@ -395,7 +411,10 @@ try {
   assert.equal(await editDialog.getByLabel('Email').inputValue(), 'updated@example.test');
   assert.equal(await editDialog.getByLabel('Vai trò').inputValue(), 'admin');
   assert.equal(await editDialog.getByRole('button', { name: 'Lưu' }).isDisabled(), true);
-  await page.getByRole('cell', { name: 'Updated Directory User', exact: true }).waitFor();
+  await page
+    .locator('.directory .user-name')
+    .getByText('Updated Directory User', { exact: true })
+    .waitFor();
   await editDialog.getByRole('button', { name: 'Đóng' }).click();
   editButton = page.getByRole('button', { name: 'Chỉnh sửa Updated Directory User' });
   assert.equal(await editButton.evaluate((el) => el === document.activeElement), true);

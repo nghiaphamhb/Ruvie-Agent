@@ -24,15 +24,18 @@ def list_projects(
     user_id: str = Depends(get_authenticated_user_id),
     session: Session = Depends(get_session),
 ) -> ProjectsResponse:
-    """GET /projects -> {items: [{id, code, name, archived}]}.
+    """GET /projects -> {items: [{id, code, name, archived, description, member_count, document_count}]}.
 
     A member gets their active projects; an administrator gets every project that
-    is not purged, archived ones included.
+    is not purged, archived ones included. ``document_count`` counts only documents
+    the caller may read.
     """
     response.headers["Cache-Control"] = "no-store"
     projects = ProjectListingService(session).list_for_user(user_id)
     return ProjectsResponse(items=[
-        ProjectListItem(id=p.id, code=p.code, name=p.name, archived=p.archived) for p in projects
+        ProjectListItem(id=p.id, code=p.code, name=p.name, archived=p.archived, description=p.description,
+                        member_count=p.member_count, document_count=p.document_count)
+        for p in projects
     ])
 
 

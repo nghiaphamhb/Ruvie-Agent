@@ -366,7 +366,8 @@ test('project page renders tabs, overview, members and the locked library', asyn
             props: { ...base, page: pageState(), initialTab: 'members', canAdmin: true },
           }).body;
           assert.ok(admin.includes('an@example.test'));
-          assert.ok(admin.includes(text('projectPage.members.email')));
+          assert.match(admin, /<span class="user-email[^"]*">an@example.test<\/span>/);
+          assert.match(admin, /<span class="user-email[^"]*">binh@example.test<\/span>/);
           const empty = render(Page, {
             props: { ...base, page: pageState({ members: [] }), initialTab: 'members' },
           }).body;
@@ -454,13 +455,19 @@ test('project page renders tabs, overview, members and the locked library', asyn
           assert.match(listed, /aria-labelledby="project-tab-conversations"/);
           assert.match(
             listed,
-            /<button class="conversation-link[^"]*"[^>]*>Pump checklist<\/button>/,
+            /<button class="conversation-link[^"]*"[^>]*title="Pump checklist"[^>]*>[\s\S]*?<svg\b[\s\S]*?<span class="conversation-title[^"]*">Pump checklist<\/span>[\s\S]*?<\/button>/,
           );
-          assert.match(listed, /<time class="updated[^"]*" datetime="2026-12-10T08:00:00Z"/);
+          assert.match(listed, /<td class="updated[^"]*">\s*<time datetime="2026-12-10T08:00:00Z"/);
           // Toolbar count ("N+" while more pages exist) and the column headings.
           assert.ok(listed.includes(current.t('history.count', { count: 1 })));
           assert.ok(listed.includes(text('projectPage.conversations.order')));
-          assert.match(listed, /class="conversation-head[^"]*" aria-hidden="true"/);
+          const headers = [...listed.matchAll(/<th\b[^>]*scope="col"[^>]*>([^<]*)<\/th>/g)].map(
+            (match) => match[1].trim(),
+          );
+          assert.deepEqual(headers, [
+            text('history.columns.title'),
+            text('history.columns.updated'),
+          ]);
           assert.ok(listed.includes(text('history.columns.updated')));
           assert.ok(!listed.includes(text('projectPage.conversations.more')));
           const paged = open({ listCursor: 'next' });

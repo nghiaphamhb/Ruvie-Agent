@@ -543,4 +543,30 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
+  /* Framed table, matching the admin Users and Projects tables. */
+  .models-container:has(.model-list) {
+    border: 1px solid var(--border);
+    border-radius: 4px;
+  }
+  .model-list {
+    border: 0;
+  }
+  .model-meta {
+    border-top: 1px solid var(--border);
+  }
+  .model-id {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  .model-item.is-unavailable {
+    opacity: 1;
+    color: var(--muted);
+  }
+  .model-item.is-unavailable .model-name {
+    color: var(--muted);
+  }
+  .unavailable-tag {
+    border: 1px solid var(--border);
+    background: transparent;
+    font-weight: 500;
+  }
 </style>
