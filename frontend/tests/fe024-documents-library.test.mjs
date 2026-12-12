@@ -190,12 +190,13 @@ test('documents library renders the tree, Library column and locked view', async
             text('documents.columns.status'),
             text('documents.columns.uploadedAt'),
             text('documents.columns.uploader'),
+            text('documents.columns.actions'),
           ]);
           assert.ok(withLibrary.includes(text('documents.libraries.company')));
           assert.ok(withLibrary.includes('Old project'));
           assert.ok(withLibrary.includes(text('documents.libraries.archived')));
           const without = render(Table, { props: base }).body;
-          assert.equal(headers(without).length, 4);
+          assert.equal(headers(without).length, 5);
           assert.ok(!headers(without).includes(text('documents.columns.library')));
           const unavailable = render(Table, {
             props: { ...base, error: 'project_unavailable' },

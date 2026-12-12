@@ -19,6 +19,8 @@
     logout: 'M9 3H3v18h6M8 12h13M17 8l4 4-4 4',
     close: 'M6 6l12 12M18 6 6 18',
     upload: 'M12 15V4M7 9l5-5 5 5M4 15v5h16v-5',
+    download: 'M12 4v11M7 10l5 5 5-5M4 15v5h16v-5',
+    'external-link': 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
     alert: 'M12 8v5M12 16.5v.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
     'user-minus':
       'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM22 11h-6',

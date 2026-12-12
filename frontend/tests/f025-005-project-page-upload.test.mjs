@@ -166,7 +166,7 @@ test('locked project upload renders only the supplied project target', async (t)
         documents.openUpload(TARGET);
         const output = html(documents, null);
         assert.ok(!output.includes(current.t('documents.addDocument')));
-        assert.doesNotMatch(output, /<dialog\b/);
+        assert.doesNotMatch(output, /<dialog\b[^>]*class="[^"]*\bdocument-upload-dialog\b/);
         assert.doesNotMatch(output, /<select\b/);
       },
     );

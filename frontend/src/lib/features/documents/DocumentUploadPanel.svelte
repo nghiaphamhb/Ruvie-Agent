@@ -2,7 +2,7 @@
   import { i18n, formatFileSize } from '../../i18n/index.ts';
   import Icon from '../../shared/Icon.svelte';
   import type { LibraryRef } from './documents-api.ts';
-  import type { createDocumentsState } from './documents-state.svelte.ts';
+  import { UPLOAD_ACCEPT, type createDocumentsState } from './documents-state.svelte.ts';
 
   // The Documents owner keeps the draft, so closing the dialog does not lose it.
   // `targets` are the libraries offered in the target picker (no archived project).
@@ -112,7 +112,7 @@
       <input
         bind:this={fileInput}
         type="file"
-        accept=".pdf,.txt,application/pdf,text/plain"
+        accept={UPLOAD_ACCEPT}
         tabindex="-1"
         hidden
         onchange={chooseFile}

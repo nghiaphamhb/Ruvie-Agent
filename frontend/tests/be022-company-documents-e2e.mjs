@@ -109,7 +109,7 @@ try {
     exact: true,
   });
   await add.first().click();
-  const dialog = library(admin).locator('dialog');
+  const dialog = library(admin).locator('dialog.document-upload-dialog');
   await dialog.waitFor({ state: 'visible' });
   const [picker] = await Promise.all([
     admin.waitForEvent('filechooser'),

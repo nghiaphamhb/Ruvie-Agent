@@ -1,21 +1,23 @@
-"""Document upload HTTP boundary for administrators.
+"""Document upload and deletion HTTP boundary for administrators.
 
-Routes: ``POST /admin/documents/company`` and ``POST /admin/documents/projects/{project_id}``.
+Routes: ``POST /admin/documents/company``, ``POST /admin/documents/projects/{project_id}``
+and ``DELETE /admin/documents/{document_id}``.
 
-Upload rules live in the service; errors use the library route class in ``ruvie.api.documents``.
+Upload and deletion rules live in the services; errors use the library route class in ``ruvie.api.documents``.
 """
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
 from ruvie.adapters.blob_storage import BlobStore
-from ruvie.api.documents import CompanyDocumentsRoute, to_company_document
+from ruvie.api.documents import DocumentLibraryRoute, to_document_summary
 from ruvie.api.security import verify_csrf
 from ruvie.config import Settings
-from ruvie.contracts.documents import CompanyDocumentUploadReceipt
+from ruvie.contracts.documents import DocumentUploadReceipt
 from ruvie.dependencies import get_authenticated_user_id, get_blob_store, get_session, get_settings
 from ruvie.services.accounts import AdminAccountService
+from ruvie.services.documents.deletion import DocumentDeletionService
 from ruvie.services.documents.upload import (
     MAX_DOCUMENT_BYTES,
     DocumentUploadError,
@@ -28,7 +30,7 @@ from ruvie.services.documents.upload import (
 _MULTIPART_OVERHEAD_BYTES = 64 * 1024
 
 
-router = APIRouter(tags=["company-documents"], route_class=CompanyDocumentsRoute)
+router = APIRouter(tags=["documents"], route_class=DocumentLibraryRoute)
 
 
 async def _read_form(request: Request) -> tuple[str | None, str | None, str | None, bytes | None]:
@@ -67,7 +69,7 @@ async def _upload_to(
     blob_store: BlobStore,
     settings: Settings,
     target: UploadTarget,
-) -> CompanyDocumentUploadReceipt:
+) -> DocumentUploadReceipt:
     """Check CSRF and the admin role, read the form, then upload to ``target``.
 
     The role is checked before the body is read; the service decides whether the
@@ -85,17 +87,17 @@ async def _upload_to(
         service.upload,
         DocumentUploadRequest(user_id, target, request_id, title, filename, content),
     )
-    return CompanyDocumentUploadReceipt(request_id=request_id or "", document=to_company_document(view))
+    return DocumentUploadReceipt(request_id=request_id or "", document=to_document_summary(view))
 
 
-@router.post("/admin/documents/company", status_code=202, response_model=CompanyDocumentUploadReceipt)
+@router.post("/admin/documents/company", status_code=202, response_model=DocumentUploadReceipt)
 async def upload_company_document(
     request: Request,
     user_id: str = Depends(get_authenticated_user_id),
     session: Session = Depends(get_session),
     blob_store: BlobStore = Depends(get_blob_store),
     settings: Settings = Depends(get_settings),
-) -> CompanyDocumentUploadReceipt:
+) -> DocumentUploadReceipt:
     """POST multipart ``file``, ``title``, ``request_id`` -> 202 receipt for the company library.
 
     Origin, session, CSRF and the current admin role are checked before the body is read.
@@ -104,7 +106,7 @@ async def upload_company_document(
 
 
 @router.post(
-    "/admin/documents/projects/{project_id}", status_code=202, response_model=CompanyDocumentUploadReceipt
+    "/admin/documents/projects/{project_id}", status_code=202, response_model=DocumentUploadReceipt
 )
 async def upload_project_document(
     project_id: str,
@@ -113,10 +115,27 @@ async def upload_project_document(
     session: Session = Depends(get_session),
     blob_store: BlobStore = Depends(get_blob_store),
     settings: Settings = Depends(get_settings),
-) -> CompanyDocumentUploadReceipt:
+) -> DocumentUploadReceipt:
     """POST multipart ``file``, ``title``, ``request_id`` -> 202 receipt for one project library.
 
     Same checks and form as the company upload. A missing or purged project answers
     404 ``project_not_found``; an archived project answers 409 ``project_archived``.
     """
     return await _upload_to(request, user_id, session, blob_store, settings, UploadTarget.project(project_id))
+
+
+@router.delete("/admin/documents/{document_id}", status_code=204)
+def delete_document(
+    document_id: str,
+    request: Request,
+    user_id: str = Depends(get_authenticated_user_id),
+    session: Session = Depends(get_session),
+) -> Response:
+    """DELETE one document of any library -> 204.
+
+    Origin, session and CSRF are checked here; the service checks the admin role.
+    An unknown or already deleted document answers 404 ``document_not_found``.
+    """
+    verify_csrf(request, user_id, session)
+    DocumentDeletionService(session).delete(user_id, document_id)
+    return Response(status_code=204)

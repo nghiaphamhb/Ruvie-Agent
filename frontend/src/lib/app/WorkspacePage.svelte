@@ -188,11 +188,18 @@
     // An upload target project was archived or purged: the library tree must catch up.
     onprojectsstale: () => void projects.reload(),
     ondocumentschanged: (library) => projectDocumentsChanged(library),
+    ondocumentdeleted: (documentId, library) => documentDeleted(documentId, library),
   });
   function projectDocumentsChanged(library: LibraryRef) {
     if (library.type === 'project' && library.project.id === projectPage?.projectId) {
       void projectPage.reload();
     }
+  }
+  // Both documents owners may list the deleted row, and project document counts change.
+  function documentDeleted(documentId: string, library: LibraryRef) {
+    documents.forgetDocument(documentId);
+    projectDocuments?.forgetDocument(documentId);
+    if (library.type === 'project') void projects.reload();
   }
   // The open project page owns two request owners; both are replaced when the project changes.
   let projectPage = $state<ReturnType<typeof createProjectPageState> | null>(null);
@@ -221,6 +228,7 @@
         void projectPage?.reload();
       },
       ondocumentschanged: (library) => projectDocumentsChanged(library),
+      ondocumentdeleted: (documentId, library) => documentDeleted(documentId, library),
     });
     projectConversations = createConversationListState({
       csrfToken: sessionCsrf,

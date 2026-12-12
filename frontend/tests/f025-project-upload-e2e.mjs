@@ -131,7 +131,7 @@ try {
    */
   async function upload(page, file, { pick = false } = {}) {
     await addButton(page).first().click();
-    const dialog = library(page).locator('dialog');
+    const dialog = library(page).locator('dialog.document-upload-dialog');
     await dialog.waitFor({ state: 'visible' });
     const picker = dialog.locator('#upload-target');
     if (pick) {
@@ -277,7 +277,7 @@ try {
   await admin.locator('#project-heading', { hasText: 'Alpha project' }).waitFor();
   await admin.getByRole('tab', { name: t['projectPage.tabs.documents'], exact: true }).click();
   await addButton(admin).first().click();
-  const late = library(admin).locator('dialog');
+  const late = library(admin).locator('dialog.document-upload-dialog');
   await late.waitFor({ state: 'visible' });
   const [lateChooser] = await Promise.all([
     admin.waitForEvent('filechooser'),

@@ -18,8 +18,20 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base
 
-# Largest accepted upload; the database rejects larger documents too.
-MAX_DOCUMENT_BYTES = 26_214_400
+# Largest accepted upload (100 MiB); the database rejects larger documents too.
+MAX_DOCUMENT_BYTES = 104_857_600
+
+# File types the database accepts; upload detection decides which of them it produces.
+DOCUMENT_MIME_TYPES = (
+    "application/pdf",
+    "text/plain",
+    "text/csv",
+    "text/markdown",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+)
+_MIME_TYPE_SQL = ", ".join(f"'{mime_type}'" for mime_type in DOCUMENT_MIME_TYPES)
 
 
 class IngestionJobState(str, Enum):
@@ -48,7 +60,7 @@ class Document(Base):
             "(scope = 'project' AND project_id IS NOT NULL) OR (scope = 'company' AND project_id IS NULL)",
             name="ck_documents_scope_project",
         ),
-        CheckConstraint("mime_type IN ('application/pdf', 'text/plain')", name="ck_documents_mime_type"),
+        CheckConstraint(f"mime_type IN ({_MIME_TYPE_SQL})", name="ck_documents_mime_type"),
         CheckConstraint(f"size_bytes >= 0 AND size_bytes <= {MAX_DOCUMENT_BYTES}", name="ck_documents_size"),
     )
 

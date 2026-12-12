@@ -10,8 +10,8 @@ class CompanyDocumentUploader(BaseModel):
     display_name: str
 
 
-class CompanyDocument(BaseModel):
-    """Company library document as the frontend sees it; no blob, project or embedding data."""
+class DocumentSummary(BaseModel):
+    """Public document fields as the frontend sees them; no blob, project or embedding data."""
     document_id: str
     title: str
     original_filename: str
@@ -23,10 +23,10 @@ class CompanyDocument(BaseModel):
     error_code: str | None
 
 
-class CompanyDocumentUploadReceipt(BaseModel):
+class DocumentUploadReceipt(BaseModel):
     """202 upload answer; the same request_id always returns the first document."""
     request_id: str
-    document: CompanyDocument
+    document: DocumentSummary
 
 
 class LibraryProject(BaseModel):
@@ -43,8 +43,8 @@ class LibraryRef(BaseModel):
     project: LibraryProject | None
 
 
-class LibraryDocument(CompanyDocument):
-    """Document of any library: the company document fields plus its library."""
+class LibraryDocument(DocumentSummary):
+    """Document of any library: the summary fields plus its library."""
     library: LibraryRef
 
 
@@ -54,8 +54,8 @@ class LibraryDocumentsPage(BaseModel):
     next_cursor: str | None
 
 
-class CompanyDocumentProcessingStatus(BaseModel):
-    """Processing state of one readable company document."""
+class DocumentProcessingStatus(BaseModel):
+    """Processing state of one readable document."""
     document_id: str
     status: Literal["pending", "running", "ready", "failed"]
     error_code: str | None

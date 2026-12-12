@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ruvie.models import Document, Project
 from ruvie.services.documents.access import DocumentAccessService, ProjectReadAccess
 from ruvie.services.documents.library_view import (
-    CompanyDocumentView,
+    DocumentView,
     LibraryDocumentView,
     document_rows,
     company_document_status_sql,
@@ -33,7 +33,7 @@ COMPANY_DOCUMENT_STATUSES = ("pending", "running", "ready", "failed")
 LIBRARIES = ("all", "company", "project")
 
 
-class CompanyLibraryRequestError(ValueError):
+class LibraryRequestError(ValueError):
     """A list parameter is unusable; ``code`` is always ``validation_error``."""
 
     def __init__(self) -> None:
@@ -62,7 +62,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
     """Return the sort key inside a cursor.
 
     Raises:
-        CompanyLibraryRequestError: The cursor is not one this service produced.
+        LibraryRequestError: The cursor is not one this service produced.
     """
     try:
         if len(cursor) > 200:
@@ -76,7 +76,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
             raise ValueError
         return moment, document_id
     except (ValueError, TypeError, binascii.Error, UnicodeDecodeError):
-        raise CompanyLibraryRequestError() from None
+        raise LibraryRequestError() from None
 
 
 class LibraryDocumentListService:
@@ -116,17 +116,17 @@ class LibraryDocumentListService:
             ``None`` on the last page.
 
         Raises:
-            CompanyLibraryRequestError: A parameter is invalid or the cursor was altered.
+            LibraryRequestError: A parameter is invalid or the cursor was altered.
             LibraryProjectNotFound: The project is missing, purged or not open to this user.
         """
         query = (query or "").strip()
         if library not in LIBRARIES or len(query) > MAX_QUERY_LENGTH or not 1 <= limit <= MAX_PAGE_SIZE:
-            raise CompanyLibraryRequestError()
+            raise LibraryRequestError()
         if status is not None and status not in COMPANY_DOCUMENT_STATUSES:
-            raise CompanyLibraryRequestError()
+            raise LibraryRequestError()
         # A project ID belongs to the project library only; anything else is a contradiction.
         if (library == "project") != (project_id is not None):
-            raise CompanyLibraryRequestError()
+            raise LibraryRequestError()
         decoded_cursor = _decode_cursor(cursor) if cursor else None
 
         statement = library_document_rows()
@@ -173,7 +173,7 @@ class CompanyDocumentListService:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def get(self, user_id: str, document_id: str) -> CompanyDocumentView | None:
+    def get(self, user_id: str, document_id: str) -> DocumentView | None:
         """Return one document of any library that this user may read, or ``None``.
 
         Readability comes only from the readable-document predicate: company documents

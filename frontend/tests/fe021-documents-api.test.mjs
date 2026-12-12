@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DocumentsApiError,
-  getCompanyDocumentProcessingStatus,
+  getDocumentProcessingStatus,
   uploadDocument,
   buildDocumentFormData,
   listLibraryDocuments,
   isCompanyDocumentStatus,
-  isCompanyDocumentProcessingStatus,
-  isCompanyDocument,
+  isDocumentProcessingStatus,
+  isDocumentSummary,
   isLibraryDocument,
   isLibraryDocumentsPage,
   isUploadDocumentReceipt,
@@ -65,7 +65,7 @@ test('discards unknown upload validation codes on HTTP 422', async (t) => {
 test('accepts valid document processing statuses', () => {
   for (const status of ['pending', 'running', 'ready', 'failed']) {
     assert.equal(
-      isCompanyDocumentProcessingStatus({
+      isDocumentProcessingStatus({
         document_id: 'document-1',
         status,
         error_code: status === 'failed' ? 'unsupported_content' : null,
@@ -96,7 +96,7 @@ test('rejects invalid document processing statuses', () => {
 
   invalidValues.forEach((value, index) => {
     assert.equal(
-      isCompanyDocumentProcessingStatus(value),
+      isDocumentProcessingStatus(value),
       false,
       `Invalid processing status fixture ${index}`,
     );
@@ -104,7 +104,7 @@ test('rejects invalid document processing statuses', () => {
 });
 
 const documentRequests = [
-  ['status', (signal) => getCompanyDocumentProcessingStatus('document-1', signal)],
+  ['status', (signal) => getDocumentProcessingStatus('document-1', signal)],
   ['list', (signal) => listLibraryDocuments(COMPANY, {}, signal)],
   ['upload', (signal) => uploadDocument(COMPANY, uploadInput(), 'csrf-token', signal)],
 ];
@@ -112,7 +112,7 @@ const documentRequests = [
 test('requests document status with an encoded ID, cookies and no cache', async (t) => {
   const result = { document_id: 'document/1', status: 'running', error_code: null };
   const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json(result));
-  assert.deepEqual(await getCompanyDocumentProcessingStatus('document/1'), result);
+  assert.deepEqual(await getDocumentProcessingStatus('document/1'), result);
   const [url, options] = fetchMock.mock.calls[0].arguments;
   assert.equal(url, '/documents/document%2F1/status');
   assert.equal(options.credentials, 'same-origin');
@@ -136,7 +136,7 @@ test('rejects invalid or mismatched document status responses', async (t) => {
   for (const [name, response] of responses) {
     await t.test(name, async (t) => {
       t.mock.method(globalThis, 'fetch', async () => response());
-      await assert.rejects(getCompanyDocumentProcessingStatus('document-1'), {
+      await assert.rejects(getDocumentProcessingStatus('document-1'), {
         name: 'DocumentsApiError',
         kind: 'invalid_response',
       });
@@ -148,7 +148,7 @@ test('converts status request network failures into safe errors', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => {
     throw new TypeError('private network details');
   });
-  await assert.rejects(getCompanyDocumentProcessingStatus('document-1'), {
+  await assert.rejects(getDocumentProcessingStatus('document-1'), {
     name: 'DocumentsApiError',
     kind: 'network',
     message: 'Documents request failed.',
@@ -164,7 +164,7 @@ test('preserves cancellation during the status request', async (t) => {
     throw aborted;
   });
   await assert.rejects(
-    getCompanyDocumentProcessingStatus('document-1', controller.signal),
+    getDocumentProcessingStatus('document-1', controller.signal),
     (error) => error === aborted,
   );
 });
@@ -180,7 +180,7 @@ test('preserves cancellation while reading the status response', async (t) => {
     },
   }));
   await assert.rejects(
-    getCompanyDocumentProcessingStatus('document-1', controller.signal),
+    getDocumentProcessingStatus('document-1', controller.signal),
     (error) => error === aborted,
   );
 });
@@ -749,27 +749,27 @@ test('accepts only the four document statuses', () => {
 
 test('accepts a valid document without the removed fields', () => {
   const value = document();
-  assert.equal(isCompanyDocument(value), true);
+  assert.equal(isDocumentSummary(value), true);
   assert.equal('revision_id' in value, false);
   assert.equal('software' in value, false);
   assert.equal('software_version' in value, false);
 });
 
 test('accepts missing uploader information and a string error code', () => {
-  assert.equal(isCompanyDocument(document({ uploader: null })), true);
+  assert.equal(isDocumentSummary(document({ uploader: null })), true);
   assert.equal(
-    isCompanyDocument(document({ status: 'failed', error_code: 'unsupported_content' })),
+    isDocumentSummary(document({ status: 'failed', error_code: 'unsupported_content' })),
     true,
   );
 });
 
 test('accepts an older document with an empty original filename', () => {
-  assert.equal(isCompanyDocument(document({ original_filename: '' })), true);
+  assert.equal(isDocumentSummary(document({ original_filename: '' })), true);
   assert.equal(
     isLibraryDocumentsPage({ items: [listed({ original_filename: '' })], next_cursor: null }),
     true,
   );
-  assert.equal(isCompanyDocument(document({ original_filename: 42 })), false);
+  assert.equal(isDocumentSummary(document({ original_filename: 42 })), false);
 });
 
 test('rejects invalid document fields', () => {
@@ -795,7 +795,7 @@ test('rejects invalid document fields', () => {
     document({ error_code: {} }),
   ];
   invalidValues.forEach((value, index) => {
-    assert.equal(isCompanyDocument(value), false, `Invalid fixture ${index}`);
+    assert.equal(isDocumentSummary(value), false, `Invalid fixture ${index}`);
   });
 });
 
@@ -803,7 +803,7 @@ test('rejects a document when a required field is absent', () => {
   for (const field of Object.keys(document())) {
     const value = document();
     delete value[field];
-    assert.equal(isCompanyDocument(value), false, field);
+    assert.equal(isDocumentSummary(value), false, field);
   }
 });
 

@@ -14,7 +14,7 @@ Updated 2026-12-11 (through F025: project document upload, after BE024/FE024 pro
 | --- | --- |
 | Frontend | Svelte 5, Vite, TypeScript in `frontend/`; desktop web only |
 | HTTP API | FastAPI in `backend/ruvie/`; authenticates, calls services, serializes HTTP/SSE |
-| Document worker | `ruvie.worker_cli`; one loop that claims ingestion jobs (read private upload, extract, chunk, embed) and deletes queued blobs of purged projects |
+| Document worker | `ruvie.worker_cli`; one loop that claims ingestion jobs (read private upload, extract, chunk, embed) and deletes queued blobs of deleted documents and purged projects |
 | Database | PostgreSQL with pgvector; system of record for identity, permissions, documents, vectors, jobs and settings |
 | Blob storage | `LocalBlobStore` at repository-root `data/uploads/`, shared by API and worker; never public |
 | Embedding / LLM providers | Server-configured connections stored in PostgreSQL |
@@ -33,13 +33,14 @@ Paths are under `backend/ruvie/`.
 | --- | --- |
 | `main.py`, `dependencies.py` | Resource lifecycle, router registration, trusted identity |
 | `api/`, `contracts/` | Request validation, Origin/CSRF checks, service calls, response contracts, HTTP/SSE; one module per URL resource |
-| `api/admin/` | Administrator routes: `/admin/users`, `/admin/projects`, `/admin/documents/company`, `/admin/documents/projects/{project_id}`, `/admin/llm/connection`, `/admin/embedding/connection` |
+| `api/admin/` | Administrator routes: `/admin/users`, `/admin/projects`, `/admin/documents/company`, `/admin/documents/projects/{project_id}`, `DELETE /admin/documents/{document_id}`, `/admin/llm/connection`, `/admin/embedding/connection` |
 | `api/errors.py`, `api/security.py` | `SafeRoute`, the shared error boundary; Origin and CSRF checks, write-access dependencies |
 | `services/auth.py`, `services/accounts.py` | Sessions, passwords, bootstrap; admin account management |
 | `services/projects.py` | Project reads for users (list, overview, members); admin project and member management, archive/restore, purge |
 | `services/documents/access.py` | The document read and chat SQL rules; the readable-project predicate |
 | `services/documents/` | Upload, ingestion, status, citations |
 | `services/documents/upload.py` | Admin-only, idempotent upload to the company library or a project |
+| `services/documents/deletion.py` | Admin-only deletion of one whole document; queues its blob |
 | `services/documents/library_view.py`, `library.py` | Public document view, status mapping; library list (all/company/project), search, status |
 | `services/documents/blob_deletion.py` | Worker step that deletes queued blobs, retrying with backoff |
 | `services/documents/retrieval.py` | Authorized retrieval, cosine search over READY content, citations |
@@ -66,10 +67,10 @@ separate try/except boundary in a router.
 | --- | --- |
 | `users`, `auth_sessions` | Accounts (`system_role` `user`/`admin`, `is_active`), password hashes, sessions, presence |
 | `projects`, `memberships` | Projects (`code` unique ignoring case, fixed after creation and reserved after purge; `name` unique among projects that are not purged; `description`, `archived_at`, `deleted_at`); one membership row per user and project, no roles |
-| `blob_deletions` | Blob URIs of purged documents waiting for deletion: attempts, next attempt, safe error code |
+| `blob_deletions` | Blob URIs of deleted or purged documents waiting for deletion: attempts, next attempt, safe error code |
 | `documents` | One uploaded file: scope (`project`/`company`), title, filename, MIME type, size, hash, private blob URI, uploader, upload request ID, embedding model |
 | `ingestion_jobs` | One per document; the only status (`pending`/`running`/`ready`/`failed`), attempts, heartbeat, safe error code |
-| `document_chunks` | Immutable text, offsets, PDF `page_start`/`page_end`, 1024-dimension vectors (HNSW cosine) |
+| `document_chunks` | Immutable text, offsets, PDF page or PPTX slide `page_start`/`page_end`, 1024-dimension vectors (HNSW cosine) |
 | `organization_llm_settings`, `organization_embedding_settings`, `user_llm_settings` | Reply and embedding connections (encrypted key, allowlist, network route); per-user model choice |
 | `chat_*` tables | Conversations (optional `project_id`, fixed at creation; NULL = general), turns, generation attempts, citations, context checkpoints |
 
@@ -119,7 +120,7 @@ other's display name only; only administrators see email.
 `DocumentAccessService`; there are no direct grants.
 - **Read** (`readable_documents_statement`): a `company` document for any active user,
   a `project` document for an active member of its open project, and any document
-  for an active administrator (purge deletes a project's documents). Used for lists, status,
+  for an active administrator (document deletion and purge remove documents). Used for lists, status,
   view/download and conversation history.
 - **Chat** (`chat_documents_statement`): read ∩ (company ∪ open project). Used by
   passage search. An archived project's documents are never used in chat, not even
@@ -139,7 +140,9 @@ and citations never expose blob URIs.
 **Document upload** (Documents view and the project page Documents tab):
 1. `POST /admin/documents/company` or `POST /admin/documents/projects/{project_id}`
    (multipart `file`, `title`, `request_id`): Origin before reading the body, then
-   session, CSRF, admin. Content is detected from bytes (PDF or UTF-8 text, ≤ 25 MiB).
+   session, CSRF, admin. Content is detected from bytes (PDF, DOCX, XLSX, PPTX or UTF-8 text; CSV and Markdown
+   by extension; ≤ 100 MiB). Office packages are checked in `services/documents/formats.py`
+   (entry count, uncompressed size, compression ratio, encryption, macros, DOCTYPE).
    Errors are one safe `{detail: {code}}`. The dialog uploads into the library shown;
    under "all" the admin chooses the company library or an open project.
 2. The service locks the admin, returns the earlier receipt for a repeated
@@ -160,6 +163,16 @@ and citations never expose blob URIs.
 routes share one form reader and error table; the old `POST /documents/upload` and
 revision status routes are removed.
 
+**Document deletion.** `DELETE /admin/documents/{document_id}`: Origin, session and CSRF
+in the route, then `DocumentDeletionService` locks the admin, the document's project (if
+any) and the document row, in the same order as upload and purge. In one transaction it
+queues the `blob_uri` in `blob_deletions` and deletes the document; its job and chunks
+cascade. Stored bytes and chunks are never edited. Documents of archived projects can be
+deleted. Returns 204; a missing or already deleted document gives 404
+`document_not_found`, a database failure 500 `document_delete_failed`. Chat history keeps
+its source rows and shows them as `content_unavailable`. A repeated upload `request_id`
+after deletion creates a new document.
+
 **Project lifecycle.**
 1. Archive (`POST /admin/projects/{id}/archive`) sets `archived_at`; restore clears
    it. Both are idempotent. An archived project cannot be edited or gain members;
@@ -178,13 +191,16 @@ revision status routes are removed.
 
 **Ingestion.** The worker claims jobs with row locks and `skip_locked`, keeps a
 heartbeat, retries stale or failed work within limits, extracts, chunks and embeds.
-PDF text is extracted per page to record chunk pages. Only a fully indexed document
-becomes `ready`; failures store a safe error code.
+PDF text is extracted per page and PPTX text per slide to record chunk pages; DOCX and
+XLSX have no pages. A document of more than 5 000 chunks fails as `document_too_long`
+before any embedding request. Only a fully indexed document becomes `ready`; failures
+store a safe error code.
 
 **File content.** `GET /documents/{id}/content` (`?download=1` for an attachment) is
 the only way to read stored bytes. `DocumentContentService` applies the readable
 predicate in any job state, reads the blob and ends the read transaction. Missing and
-unreadable documents give the same 404. Headers: server `mime_type` (TXT as UTF-8),
+unreadable documents give the same 404. Headers: server `mime_type` (TXT, CSV and
+Markdown as `text/plain; charset=utf-8`; DOCX, XLSX and PPTX always as an attachment),
 `Content-Disposition` with `filename*=UTF-8''…`, `private, no-store`, `nosniff` and
 `Content-Security-Policy: sandbox`; no blob URI or signed URL is returned.
 

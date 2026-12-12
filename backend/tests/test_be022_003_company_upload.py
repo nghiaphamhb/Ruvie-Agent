@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 
 import test_f005_007_e2e as fixtures
 from ruvie import main
-from ruvie.models import Document, IngestionJob
+from ruvie.models import MAX_DOCUMENT_BYTES, Document, IngestionJob
 from ruvie.services.documents.upload import DocumentUploadService
 from ruvie.services.documents.library_view import company_document_status
 from ruvie.models import IngestionJobState
@@ -159,7 +159,7 @@ class CompanyUploadApiTests(unittest.TestCase):
                 patch("ruvie.api.admin.documents.MAX_DOCUMENT_BYTES", 10):
             self.assert_code(self.upload(content=b"%PDF-" + b"x" * 20), 422, "file_too_large")
         response = self.client.post(URL, headers={"Origin": fixtures.ORIGIN, "X-CSRF-Token": self.csrf,
-                                                  "Content-Length": str(30 * 1024 * 1024),
+                                                  "Content-Length": str(MAX_DOCUMENT_BYTES + 64 * 1024 + 1),
                                                   "Content-Type": "multipart/form-data; boundary=x"},
                                     content=b"--x--\r\n")
         # A declared body over the limit is refused before the form is read.
