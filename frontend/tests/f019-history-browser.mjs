@@ -220,7 +220,7 @@ try {
     await page.goBack();
     await page.getByText('Saved answer 2', { exact: true }).waitFor();
     const sidebar = page.locator('.sidebar-sections');
-    await sidebar.locator('summary').click();
+    await sidebar.locator('.menu-trigger').click();
     await sidebar.getByRole('button', { name: labels['history.rename'], exact: true }).click();
     const dialog = page.locator('dialog[open]');
     await dialog.locator('input').fill('x'.repeat(121));
@@ -236,18 +236,20 @@ try {
     await dialog.locator('input').fill('Renamed history');
     await dialog.getByRole('button', { name: labels['history.save'], exact: true }).click();
     await sidebar.getByRole('button', { name: 'Renamed history', exact: true }).waitFor();
-    await sidebar.locator('summary').focus();
+    await sidebar.locator('.menu-trigger').focus();
     await page.keyboard.press('Enter');
     await sidebar.getByRole('button', { name: labels['history.delete'], exact: true }).click();
     assert.ok((await dialog.textContent()).includes('Renamed history'));
     await dialog.getByRole('button', { name: labels['history.cancel'], exact: true }).click();
     assert.ok(chat);
     assert.equal(
-      await sidebar.locator('summary').evaluate((element) => element === document.activeElement),
+      await sidebar
+        .locator('.menu-trigger')
+        .evaluate((element) => element === document.activeElement),
       true,
       'Cancelling deletion restores focus to the conversation menu',
     );
-    await sidebar.locator('summary').click();
+    await sidebar.locator('.menu-trigger').click();
     await sidebar.getByRole('button', { name: labels['history.delete'], exact: true }).click();
     await dialog.getByRole('button', { name: labels['history.delete'], exact: true }).click();
     await page.locator('.chat-welcome').waitFor();

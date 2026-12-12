@@ -289,7 +289,8 @@ class HistoryHttpTests(unittest.TestCase):
             response = client.get('/conversations')
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers['cache-control'], 'no-store')
-            service.return_value.list.assert_called_once_with('owner', limit=30, cursor=None, project_id=None)
+            service.return_value.list.assert_called_once_with('owner', limit=30, cursor=None, project_id=None,
+                                                         general=False)
             self.assertEqual(client.delete('/conversations/00000000-0000-0000-0000-000000000001').status_code, 403)
             with patch('ruvie.api.conversations.verify_csrf') as csrf:
                 response = client.patch('/conversations/00000000-0000-0000-0000-000000000001',

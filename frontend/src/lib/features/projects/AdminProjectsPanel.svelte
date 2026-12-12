@@ -62,11 +62,68 @@
     dialog = null;
   }
 
+  /** Up to two letters for a project's mark: the first letters of its first two words. */
+  function initials(name: string) {
+    const words = name.trim().split(/\s+/).filter(Boolean);
+    const letters =
+      words.length > 1
+        ? [Array.from(words[0])[0], Array.from(words[1])[0]]
+        : Array.from(words[0] ?? '?').slice(0, 2);
+    return letters.join('').toLocaleUpperCase($i18n.locale);
+  }
+
+  // Visible tooltip for the icon-only row actions (same look as the Users tab).
+  let tooltip = $state<{ text: string; left: number; top: number } | null>(null);
+  function showTooltip(event: MouseEvent | FocusEvent, text: string) {
+    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    tooltip = {
+      text,
+      left: Math.min(innerWidth - 140, Math.max(140, bounds.left + bounds.width / 2)),
+      top: bounds.top - 8,
+    };
+  }
+  function hideTooltip() {
+    tooltip = null;
+  }
+
   /** Remember a short success notice for the screen reader status line. */
   function announce(key: string, name: string) {
     notice = $i18n.t(key, { name });
   }
 </script>
+
+<!-- Icon-only row action: the accessible name includes the project; the tooltip shows the action. -->
+{#snippet iconAction(
+  icon: string,
+  labelKey: string,
+  namedKey: string,
+  name: string,
+  tone: '' | 'restore' | 'danger',
+  onclick: () => void,
+)}
+  <button
+    class="icon-action {tone}"
+    type="button"
+    disabled={!active || admin.busy !== null}
+    aria-label={$i18n.t(namedKey, { name })}
+    onmouseenter={(event) => showTooltip(event, $i18n.t(labelKey))}
+    onmouseleave={hideTooltip}
+    onfocus={(event) => showTooltip(event, $i18n.t(labelKey))}
+    onblur={hideTooltip}
+    onclick={() => {
+      hideTooltip();
+      onclick();
+    }}><Icon name={icon} size={18} /></button
+  >
+{/snippet}
+
+<svelte:window
+  onkeydown={(event) => {
+    if (event.key === 'Escape') hideTooltip();
+  }}
+  onscroll={hideTooltip}
+  onresize={hideTooltip}
+/>
 
 <section class="admin-projects" aria-labelledby="admin-projects-caption">
   <div class="toolbar">
@@ -137,70 +194,86 @@
             {@const archived = project.archived_at !== null}
             {@const rowBusy = admin.busy === project.id}
             <tr class:archived>
-              <td class="name">
-                <button class="link" type="button" onclick={() => onopen(project.id)}
-                  >{project.name}</button
-                >
-              </td>
-              <td>{project.code}</td>
-              <td>{project.member_count}</td>
-              <td>{project.document_count}</td>
-              <td>
-                <span class="status" class:archived>
-                  {$i18n.t(archived ? 'adminProjects.archived' : 'adminProjects.active')}
-                </span>
-              </td>
+              <!-- Name cell: square initials mark, name link, one-line description below. -->
+              <td class="name"
+                ><span class="project-cell"
+                  ><span class="mark" aria-hidden="true">{initials(project.name)}</span><span
+                    class="project-text"
+                    ><button
+                      class="link"
+                      type="button"
+                      title={project.name}
+                      onclick={() => onopen(project.id)}>{project.name}</button
+                    ><span
+                      class="description"
+                      class:none={!project.description.trim()}
+                      title={project.description.trim() || undefined}
+                      >{project.description.trim() || $i18n.t('projects.list.noDescription')}</span
+                    ></span
+                  ></span
+                ></td
+              >
+              <td><span class="code">{project.code}</span></td>
+              <td
+                ><span class="with-icon"><Icon name="users" size={16} />{project.member_count}</span
+                ></td
+              >
+              <td
+                ><span class="with-icon"
+                  ><Icon name="documents" size={16} />{project.document_count}</span
+                ></td
+              >
+              <td
+                ><span class="with-icon status" class:archived
+                  ><Icon name={archived ? 'archive' : 'circle-check'} size={16} />{$i18n.t(
+                    archived ? 'adminProjects.archived' : 'adminProjects.active',
+                  )}</span
+                ></td
+              >
               <td>
                 <time datetime={project.created_at}
                   >{dateFormatter.format(new Date(project.created_at))}</time
                 >
               </td>
-              <td class="actions">
-                <button
-                  type="button"
-                  disabled={!active || admin.busy !== null}
-                  aria-label={$i18n.t('adminProjects.actions.editNamed', { name: project.name })}
-                  onclick={() => (dialog = { kind: 'edit', project })}
-                  >{$i18n.t('adminProjects.actions.edit')}</button
-                >
-                {#if archived}
-                  <button
-                    type="button"
-                    disabled={!active || admin.busy !== null}
-                    aria-label={$i18n.t('adminProjects.actions.restoreNamed', {
-                      name: project.name,
-                    })}
-                    onclick={async () => {
-                      const result = await admin.restore(project.id);
-                      if (result.ok) announce('adminProjects.restored', project.name);
-                      else notice = $i18n.t(`adminProjects.errors.${result.code}`);
-                    }}>{$i18n.t('adminProjects.actions.restore')}</button
-                  >
-                  <button
-                    class="danger"
-                    type="button"
-                    disabled={!active || admin.busy !== null}
-                    aria-label={$i18n.t('adminProjects.actions.purgeNamed', {
-                      name: project.name,
-                    })}
-                    onclick={() => (dialog = { kind: 'purge', project })}
-                    >{$i18n.t('adminProjects.actions.purge')}</button
-                  >
-                {:else}
-                  <button
-                    type="button"
-                    disabled={!active || admin.busy !== null}
-                    aria-label={$i18n.t('adminProjects.actions.archiveNamed', {
-                      name: project.name,
-                    })}
-                    onclick={() => (dialog = { kind: 'archive', project })}
-                    >{$i18n.t('adminProjects.actions.archive')}</button
-                  >
-                {/if}
-                {#if rowBusy}<span class="sr-only" role="status"
-                    >{$i18n.t('adminProjects.working')}</span
-                  >{/if}
-              </td>
+              <td
+                ><span class="actions"
+                  >{@render iconAction(
+                    'pencil',
+                    'adminProjects.actions.edit',
+                    'adminProjects.actions.editNamed',
+                    project.name,
+                    '',
+                    () => (dialog = { kind: 'edit', project }),
+                  )}{#if archived}{@render iconAction(
+                      'archive-restore',
+                      'adminProjects.actions.restore',
+                      'adminProjects.actions.restoreNamed',
+                      project.name,
+                      'restore',
+                      async () => {
+                        const result = await admin.restore(project.id);
+                        if (result.ok) announce('adminProjects.restored', project.name);
+                        else notice = $i18n.t(`adminProjects.errors.${result.code}`);
+                      },
+                    )}{@render iconAction(
+                      'trash',
+                      'adminProjects.actions.purge',
+                      'adminProjects.actions.purgeNamed',
+                      project.name,
+                      'danger',
+                      () => (dialog = { kind: 'purge', project }),
+                    )}{:else}{@render iconAction(
+                      'archive',
+                      'adminProjects.actions.archive',
+                      'adminProjects.actions.archiveNamed',
+                      project.name,
+                      '',
+                      () => (dialog = { kind: 'archive', project }),
+                    )}{/if}{#if rowBusy}<span class="sr-only" role="status"
+                      >{$i18n.t('adminProjects.working')}</span
+                    >{/if}</span
+                ></td
+              >
             </tr>
           {:else}
             <!-- Keep the header, and its Status filter, so a filter with no result can be changed. -->
@@ -227,6 +300,17 @@
     {/if}
   {/if}
 </section>
+
+{#if tooltip}
+  <div
+    role="tooltip"
+    class="action-tooltip"
+    style:left={`${tooltip.left}px`}
+    style:top={`${tooltip.top}px`}
+  >
+    {tooltip.text}
+  </div>
+{/if}
 
 <ProjectFormDialog
   open={dialog?.kind === 'create' || dialog?.kind === 'edit'}
@@ -348,8 +432,20 @@
     border-color: var(--error);
     color: var(--error);
   }
+  /* The table sits in a bordered frame, like the Users tab. */
   .table-wrap {
     overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+  }
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  :is(th, td):first-child {
+    padding-left: 16px;
+  }
+  :is(th, td):last-child {
+    padding-right: 12px;
   }
   table {
     width: 100%;
@@ -368,9 +464,64 @@
     font-weight: 600;
   }
   td.name {
-    max-width: 320px;
+    max-width: 360px;
+  }
+  .project-cell {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .mark {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    background: var(--soft);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .project-text {
+    display: grid;
+    min-width: 0;
+  }
+  .project-text > * {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .description {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .description.none {
+    font-style: italic;
+  }
+  .code {
+    padding: 2px 6px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px;
+  }
+  .with-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .with-icon :global(svg) {
+    flex: none;
+    color: var(--muted);
+  }
+  .status:not(.archived),
+  .status:not(.archived) :global(svg) {
+    color: #15803d;
+  }
+  :global([data-theme='dark']) .status:not(.archived),
+  :global([data-theme='dark']) .status:not(.archived) :global(svg) {
+    color: #86efac;
   }
   .link {
     min-height: 0;
@@ -384,19 +535,49 @@
     text-underline-offset: 3px;
     cursor: pointer;
   }
-  tr.archived td:not(.actions) {
+  tr.archived td,
+  tr.archived .link {
     color: var(--muted);
-  }
-  .status {
-    padding: 2px 8px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    font-size: 12px;
   }
   .actions {
     display: flex;
     justify-content: flex-end;
-    gap: 6px;
+    gap: 4px;
+  }
+  /* Square icon buttons, the same size as the Users tab row actions. */
+  .icon-action {
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    color: var(--ink);
+  }
+  .icon-action.restore {
+    color: #15803d;
+  }
+  .icon-action.danger {
+    color: #b91c1c;
+  }
+  :global([data-theme='dark']) .icon-action.restore {
+    color: #86efac;
+  }
+  :global([data-theme='dark']) .icon-action.danger {
+    color: #fda4af;
+  }
+  .action-tooltip {
+    position: fixed;
+    z-index: 1000;
+    transform: translate(-50%, -100%);
+    max-width: min(260px, calc(100vw - 24px));
+    padding: 8px 12px;
+    border-radius: 4px;
+    background: #172b3a;
+    color: #fff;
+    font-size: 13px;
+    line-height: 1.4;
+    pointer-events: none;
   }
   .more {
     justify-self: center;

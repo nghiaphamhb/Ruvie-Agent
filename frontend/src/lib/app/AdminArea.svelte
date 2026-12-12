@@ -68,7 +68,16 @@
   {onopenproject}
 >
   {#snippet settings()}
-    <SettingsPanel {theme} system active={settingsActive} bind:connection={aiConnection}>
+    <SettingsPanel
+      {theme}
+      system
+      active={settingsActive}
+      bind:connection={aiConnection}
+      connectionStatus={{
+        reply: organizationLlm.metadata ? !!organizationLlm.metadata.configured : undefined,
+        embedding: embedding.metadata ? !!embedding.metadata.configured : undefined,
+      }}
+    >
       <div hidden={aiConnection !== 'reply'}>
         <LlmConnectionForm
           state={organizationLlm}

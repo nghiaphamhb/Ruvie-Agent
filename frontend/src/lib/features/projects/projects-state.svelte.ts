@@ -1,10 +1,10 @@
 import { message } from '../../i18n/messages.ts';
-import { listProjects, ProjectsApiError, type ProjectSummary } from './projects-api.ts';
+import { listProjects, ProjectsApiError, type ProjectListItem } from './projects-api.ts';
 
 /** Own the project collection for one authenticated workspace. */
 export function createProjectsState({ onexpired }: { onexpired: () => void }) {
   const state = $state({
-    projects: [] as ProjectSummary[],
+    projects: [] as ProjectListItem[],
     loading: false,
     error: null as ReturnType<typeof message> | null,
   });

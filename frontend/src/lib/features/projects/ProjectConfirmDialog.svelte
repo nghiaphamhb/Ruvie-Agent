@@ -72,7 +72,9 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="actions">
       <button type="button" onclick={onclose} disabled={busy}>{$i18n.t('admin.cancel')}</button>
-      <button class:danger type="submit" disabled={busy || !matches}>{confirmLabel}</button>
+      <button class:danger class:primary={!danger} type="submit" disabled={busy || !matches}
+        >{confirmLabel}</button
+      >
     </div>
   </form>
 </SurfaceDialog>
@@ -120,10 +122,22 @@
     background: var(--surface);
     color: var(--ink);
   }
+  /* The confirm action stands out: filled like the "Create project" button. */
+  .actions .primary {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--surface);
+  }
+  /* Solid red with white text in both themes: `--error` is a light pink text colour in
+     the dark theme, so it cannot be a button background. Same as the Users lock button. */
   .actions .danger {
-    border-color: var(--error);
-    background: var(--error);
+    border-color: #b91c1c;
+    background: #b91c1c;
     color: #fff;
+  }
+  .actions .danger:hover:not(:disabled) {
+    border-color: #991b1b;
+    background: #991b1b;
   }
   button:disabled {
     opacity: 0.6;

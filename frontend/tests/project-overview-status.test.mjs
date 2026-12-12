@@ -136,21 +136,25 @@ test('project overview makes document statuses unambiguous', async (t) => {
         });
 
         await t.test('latest documents is a table with translated column headers', () => {
-          const table = tag(html, /<table class="latest[^"]*">[\s\S]*?<\/table>/);
+          const table = tag(
+            html,
+            /<div class="latest[^"]*">[\s\S]*?<table\b[^>]*>[\s\S]*?<\/table>/,
+          );
           assert.ok(table, 'latest documents renders as a table');
-          const headers = [...table.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((m) =>
-            m[1].trim(),
+          const headers = [...table.matchAll(/<th scope="col"[^>]*>([\s\S]*?)<\/th>/g)].map((m) =>
+            m[1].replace(/<[^>]*>/g, '').trim(),
           );
           assert.deepEqual(headers, [
             text('documents.columns.title'),
             text('documents.columns.status'),
             text('documents.columns.uploadedAt'),
+            text('documents.columns.uploader'),
           ]);
-          assert.equal([...table.matchAll(/<tbody>|<tr>/g)].length, 1 + 1 + 3);
+          assert.equal([...table.matchAll(/<tbody\b[^>]*>|<tr\b[^>]*>/g)].length, 1 + 1 + 3);
         });
 
         await t.test('rows show a status dot and only a safe failed error code', () => {
-          const rows = [...html.matchAll(/<tr>[\s\S]*?<\/tr>/g)].map((m) => m[0]).slice(1);
+          const rows = [...html.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map((m) => m[0]).slice(1);
           const [lab4, lab3, bad] = rows;
           assert.match(lab4, /data-status="failed"/);
           assert.match(lab4, /<span class="dot[^"]*" aria-hidden="true">/);
@@ -164,7 +168,7 @@ test('project overview makes document statuses unambiguous', async (t) => {
 
         await t.test('an empty project still shows the empty message, not a table', () => {
           const empty = show({ ready: 0, running: 0, pending: 0, failed: 0 }, []);
-          assert.doesNotMatch(empty, /<table class="latest/);
+          assert.doesNotMatch(empty, /<table\b/);
           assert.ok(empty.includes(text('projectPage.noDocuments')));
         });
       });

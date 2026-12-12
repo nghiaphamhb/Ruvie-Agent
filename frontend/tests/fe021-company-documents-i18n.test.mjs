@@ -90,8 +90,10 @@ test('document literal and dynamic translation keys exist in every locale', asyn
   }
   for (const [locale, catalog] of Object.entries(catalogs)) {
     for (const key of required) {
-      assert.equal(typeof catalog[key], 'string', `${locale}: ${key}`);
-      assert.ok(catalog[key].trim(), `${locale}: ${key} must not be empty`);
+      // A counted message is stored only as plural forms; `_other` exists in every locale.
+      const value = catalog[key] ?? catalog[`${key}_other`];
+      assert.equal(typeof value, 'string', `${locale}: ${key}`);
+      assert.ok(value.trim(), `${locale}: ${key} must not be empty`);
     }
   }
 });

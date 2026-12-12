@@ -31,11 +31,14 @@ from ruvie.services.documents.library_view import company_document_status_sql
 
 @dataclass(frozen=True)
 class ProjectSummary:
-    """Public project fields returned by the project-list API."""
+    """Public project fields and list-card counts returned by the project-list API."""
     id: str
     code: str
     name: str
     archived: bool
+    description: str
+    member_count: int
+    document_count: int
 
 
 class ProjectListingService:
@@ -49,14 +52,20 @@ class ProjectListingService:
         self.session = session
 
     def list_for_user(self, user_id: str) -> list[ProjectSummary]:
-        """Return readable projects ordered by name: an admin sees archived projects too."""
-        projects = self.session.scalars(
-            select(Project)
+        """Return readable projects ordered by name, with member and document counts.
+
+        An admin sees archived projects too. Documents are counted through the
+        readable-document predicate, so a count never includes a document this
+        user may not read.
+        """
+        rows = self.session.execute(
+            select(Project, _member_count(), _readable_document_count(user_id))
             .where(ProjectReadAccess.readable_project_predicate(user_id))
             .order_by(Project.name, Project.id)
-        )
-        return [ProjectSummary(project.id, project.code, project.name, project.archived_at is not None)
-                for project in projects]
+        ).all()
+        return [ProjectSummary(project.id, project.code, project.name, project.archived_at is not None,
+                               project.description, member_count, document_count)
+                for project, member_count, document_count in rows]
 
     def get_overview(self, user_id: str, project_id: str) -> ProjectOverview | None:
         """Return one readable project with its member count and document counts by state.
@@ -199,6 +208,23 @@ def _member_count():
 def _document_count():
     return (select(func.count()).select_from(Document)
             .where(Document.project_id == Project.id).correlate(Project).scalar_subquery())
+
+
+def _readable_document_count(user_id: str):
+    """Count the documents of the enclosing ``Project`` row that this user may read.
+
+    Args:
+        user_id: Trusted identity whose readable-document predicate filters the count.
+
+    Returns:
+        A scalar subquery correlated to ``Project``.
+    """
+    return (DocumentAccessService.readable_documents_statement(None, user_id)
+            .with_only_columns(func.count())
+            .select_from(Document)
+            .where(Document.project_id == Project.id)
+            .correlate(Project)
+            .scalar_subquery())
 
 
 def _admin_project(project: Project, member_count: int, document_count: int) -> AdminProject:

@@ -204,13 +204,14 @@
         {#if lockedLibrary}
           <!-- Inside the project page, whose own h1 receives the view focus. -->
           <h2 id="documents-heading">{$i18n.t('documents.tableCaption')}</h2>
+        {:else if library.type !== 'all' && libraryName}
+          <!-- One library chosen: its name is the title, the page name sits above it. -->
+          <p class="eyebrow">{$i18n.t('documents.tableCaption')}</p>
+          <h1 id="documents-heading" data-view-heading tabindex="-1">{libraryName}</h1>
         {:else}
           <h1 id="documents-heading" data-view-heading tabindex="-1">
             {$i18n.t('documents.tableCaption')}
           </h1>
-        {/if}
-        {#if !lockedLibrary && libraryName}
-          <p class="current-library">{libraryName}</p>
         {/if}
         <p class="scope-note">{$i18n.t('documents.scopeNote')}</p>
       </div>
@@ -331,7 +332,7 @@
       hasMore={documents.nextCursor !== null}
       onretry={() => void documents.reload()}
       onloadmore={() => void documents.loadMore()}
-      emptyAction={canUpload ? adminEmptyAction : undefined}
+      emptyHint={canUpload ? $i18n.t('documents.emptyAdminHint') : undefined}
       keepHeader={headerFilterActive}
       {libraryHeader}
       {statusHeader}
@@ -350,47 +351,55 @@
   </section>
 </div>
 
-{#snippet adminEmptyAction()}
-  <p class="empty-hint">{$i18n.t('documents.emptyAdminHint')}</p>
-  <button type="button" class="primary" onclick={() => documents.openUpload(currentTarget)}>
-    <Icon name="plus" size={18} />
-    {$i18n.t('documents.addDocument')}
-  </button>
-{/snippet}
-
 <style>
+  /*
+   * The library page fills the view panel, so the page itself does not scroll: the tree
+   * and the table frame scroll on their own and the header stays in place.
+   */
   .documents-layout {
     display: grid;
     grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     gap: 1rem;
     width: 100%;
+    height: 100%;
     max-width: 1440px;
     box-sizing: border-box;
     margin-inline: auto;
     padding: 24px;
   }
-  /* Embedded with one fixed library: no tree column. */
+  /*
+   * Embedded with one fixed library (the project page): no tree column, the page scrolls
+   * as before and only the frame height is capped, so its header row still sticks.
+   */
   .documents-layout.locked {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    height: auto;
     max-width: 1200px;
+    --documents-frame-max-height: 70vh;
   }
   .tree {
-    position: sticky;
-    top: 24px;
-    align-self: start;
     min-width: 0;
+    min-height: 0;
+    overflow: auto;
   }
   section {
+    display: flex;
+    flex-direction: column;
     width: 100%;
     min-width: 0;
+    min-height: 0;
     box-sizing: border-box;
   }
-  .current-library {
+  section > :is(header, .toolbar, .notice) {
+    flex: none;
+  }
+  .eyebrow {
     margin: 0;
-    color: var(--ink);
-    font-size: 15px;
+    color: var(--muted);
+    font-size: 13px;
     font-weight: 500;
-    overflow-wrap: anywhere;
   }
   header {
     display: flex;
@@ -409,9 +418,9 @@
     color: var(--ink);
     font-size: 22px;
     font-weight: 600;
+    overflow-wrap: anywhere;
   }
-  .scope-note,
-  .empty-hint {
+  .scope-note {
     margin: 0;
     color: var(--muted);
     font-size: 14px;
@@ -448,7 +457,7 @@
     box-sizing: border-box;
     padding: 0 0.75rem;
     border: 1px solid var(--border);
-    border-radius: 4px;
+    border-radius: 8px;
     background: var(--surface);
     color: var(--ink);
     font: inherit;
@@ -456,6 +465,7 @@
   }
   input {
     width: 100%;
+    border-radius: 4px;
     padding-left: 2.5rem;
     background: var(--paper);
   }

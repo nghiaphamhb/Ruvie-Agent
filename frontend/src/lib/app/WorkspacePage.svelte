@@ -173,6 +173,14 @@
     onexpired: clearSession,
     actions: chat,
   });
+  // Shown after the History count while a library filter is active.
+  const historyFilterName = $derived.by(() => {
+    const library = historyList.library;
+    if (library.type === 'company') return $i18n.t('documents.libraries.company');
+    if (library.type === 'project')
+      return projects.projects.find((project) => project.id === library.projectId)?.name ?? '';
+    return '';
+  });
   const documents = createDocumentsState({
     csrfToken: sessionCsrf,
     onexpired: clearSession,
@@ -674,17 +682,27 @@
             <p class="history-count">
               {$i18n.t(historyList.listCursor ? 'history.countMore' : 'history.count', {
                 count: historyList.conversations.length,
-              })}
+              })}{#if historyFilterName}<span class="history-filter-name"
+                  >{` · ${historyFilterName}`}</span
+                >{/if}
             </p>
           {/if}
         </div>
-        <ProjectFilterMenu
-          projects={projects.projects}
-          selected={historyList.projectId}
-          onchange={(id) => void historyList.setProject(id)}
-        />
       </div>
-      <ConversationList state={historyList} onselect={openConversation} showProject />
+      <ConversationList
+        state={historyList}
+        onselect={openConversation}
+        showProject
+        filtered={historyList.library.type !== 'all'}
+      >
+        {#snippet libraryHeader()}
+          <ProjectFilterMenu
+            projects={projects.projects}
+            selected={historyList.library}
+            onchange={(filter) => void historyList.setLibrary(filter)}
+          />
+        {/snippet}
+      </ConversationList>
     </section>
   </div>
   <div class="view-panel chat-view" hidden={activeView !== 'chat'}>
@@ -750,6 +768,7 @@
         onnewchat={(project) => void newChat(project)}
         conversations={projectConversations ?? undefined}
         onopenconversation={(id) => void openConversation(id)}
+        currentUserId={authUser.id}
       />
     </div>
   {/if}

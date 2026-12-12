@@ -7,13 +7,14 @@ import { loadState, json } from './state-loader.mjs';
 
 // FE024-008: filtered conversation lists (History view, project tab), project label, filter menu.
 
-const item = (id, project = null) => ({
+const item = (id, project = null, general = project === null) => ({
   id,
   title: `Title ${id}`,
   version: 1,
   created_at: '2026-12-10T08:00:00Z',
   updated_at: '2026-12-10T08:00:00Z',
   project,
+  general,
 });
 const page = (items, next = null) => json({ items, next_cursor: next });
 
@@ -96,6 +97,28 @@ test('setProject clears the list and reloads with the new filter', async () => {
     await state.setProject(null);
     assert.equal(calls[2].url, '/conversations');
   });
+});
+
+test('setLibrary filters general conversations and never mixes in a project', async () => {
+  const { state } = await listState();
+  await withFetch(
+    [page([item('g')], 'next'), page([item('g2')]), page([item('p')]), page([item('a')])],
+    async (calls) => {
+      assert.deepEqual(state.library, { type: 'all' });
+      await state.setLibrary({ type: 'company' });
+      assert.equal(calls[0].url, '/conversations?scope=general');
+      assert.deepEqual(state.library, { type: 'company' });
+      assert.equal(state.projectId, null);
+      await state.loadList(true);
+      assert.equal(calls[1].url, '/conversations?scope=general&cursor=next');
+      await state.setLibrary({ type: 'project', projectId: 'p1' });
+      assert.equal(calls[2].url, '/conversations?project_id=p1');
+      assert.deepEqual(state.library, { type: 'project', projectId: 'p1' });
+      await state.setLibrary({ type: 'all' });
+      assert.equal(calls[3].url, '/conversations');
+      assert.deepEqual(state.library, { type: 'all' });
+    },
+  );
 });
 
 test('only the newest response is shown when the filter changes quickly', async () => {
@@ -190,6 +213,8 @@ test('History list shows project labels and the project filter in each locale', 
         item('general'),
         item('alpha', { id: 'p1', name: 'Alpha', archived: false }),
         item('old', { id: 'p2', name: 'Beta', archived: true }),
+        // A project conversation whose project the owner can no longer open.
+        item('hidden', null, false),
       ],
       listLoading: false,
       listError: false,
@@ -219,21 +244,26 @@ test('History list shows project labels and the project filter in each locale', 
           'history.filter.all',
           'history.filter.menu',
           'history.projectArchived',
+          'history.company',
+          'history.companyLibrary',
+          'history.emptyFiltered',
           'projectPage.tabs.conversations',
           'workspace.conversationMenu',
         ])
           assert.notEqual(text(key), key, `${locale} has ${key}`);
 
-        // The sidebar list has no labels; the History view labels project rows only.
+        // The sidebar list has no labels; the History view labels every library.
         assert.deepEqual(labels(render(List, { props: { state: owner, onselect() {} } }).body), []);
         const history = render(List, {
           props: { state: owner, onselect() {}, showProject: true },
         }).body;
-        assert.deepEqual(labels(history), ['Alpha', 'Beta']);
-        // Column headings and one Updated cell per row; a general row shows a dash.
-        assert.match(history, /class="history-head[^"]*" aria-hidden="true"/);
+        assert.deepEqual(labels(history), [text('history.company'), 'Alpha', 'Beta']);
+        assert.match(history, /class="project-label company[^"]*"/);
+        assert.ok(history.includes(`title="${text('history.companyLibrary')}"`));
+        // Column headings and one Updated cell per row; only a hidden project shows a dash.
+        assert.match(history, /class="history-head[^"]*"/);
         assert.ok(history.includes(text('history.columns.project')));
-        assert.equal([...history.matchAll(/<time class="updated[^"]*" datetime=/g)].length, 3);
+        assert.equal([...history.matchAll(/<time class="updated[^"]*" datetime=/g)].length, 4);
         assert.equal([...history.matchAll(/class="no-project[^"]*"/g)].length, 1);
         assert.doesNotMatch(
           render(List, { props: { state: owner, onselect() {} } }).body,
@@ -241,23 +271,81 @@ test('History list shows project labels and the project filter in each locale', 
         );
         assert.match(history, /class="project-label[^"]*archived/);
         assert.ok(history.includes(text('history.projectArchived', { name: 'Beta' })));
+        // Row actions: one menu button per row and one shared, closed top-layer menu
+        // (light-dismissed by the browser), never a <details> that stays open.
+        for (const body of [
+          history,
+          render(List, { props: { state: owner, onselect() {} } }).body,
+        ]) {
+          assert.doesNotMatch(body, /<details|<summary/);
+          assert.equal(
+            [...body.matchAll(/class="menu-trigger[^"]*"[^>]*aria-haspopup="menu"/g)].length,
+            4,
+          );
+          const menus = [...body.matchAll(/<div[^>]*popover="auto"[^>]*role="menu"[^>]*>/g)];
+          assert.equal(menus.length, 1);
+          assert.doesNotMatch(body, /aria-expanded="true"/);
+          assert.equal([...body.matchAll(/role="menuitem"/g)].length, 2);
+          assert.ok(body.includes(text('history.rename')));
+          assert.ok(body.includes(text('history.delete')));
+        }
+        // This year's dates leave out the year; the tooltip keeps the full date.
+        const year = String(new Date().getFullYear());
+        const stamp = (when) =>
+          render(List, {
+            props: {
+              state: { ...owner, conversations: [{ ...item('t'), updated_at: when }] },
+              onselect() {},
+              showProject: true,
+            },
+          }).body.match(/<time\b[^>]*title="([^"]*)"[^>]*>([^<]*)<\/time>/);
+        const now = stamp(`${year}-03-04T08:00:00Z`);
+        assert.ok(!now[2].includes(year), now[2]);
+        assert.ok(now[1].includes(year), now[1]);
+        assert.ok(stamp('2020-03-04T08:00:00Z')[2].includes('2020'));
 
-        const all = render(Filter, { props: { projects, selected: null, onchange() {} } }).body;
+        // An empty filtered list keeps the heading with its filter and says nothing matched.
+        const empty = { ...owner, conversations: [] };
+        const unfiltered = render(List, {
+          props: { state: empty, onselect() {}, showProject: true },
+        }).body;
+        assert.doesNotMatch(unfiltered, /history-head/);
+        assert.ok(unfiltered.includes(text('workspace.emptyConversations')));
+        const filtered = render(Filter, {
+          props: { projects, selected: { type: 'company' }, onchange() {} },
+        }).body;
+        assert.match(filtered, /class="column-filter[^"]*active/);
+        assert.ok(
+          filtered.includes(
+            `aria-label="${text('history.filter.label', { name: text('documents.libraries.company') })}"`,
+          ),
+        );
+
+        const all = render(Filter, {
+          props: { projects, selected: { type: 'all' }, onchange() {} },
+        }).body;
         assert.ok(all.includes(text('history.filter.label', { name: text('history.filter.all') })));
         assert.match(all, /aria-haspopup="menu"/);
         assert.match(all, /role="menu"/);
-        assert.ok(all.includes(text('history.filter.prefix')));
+        // The heading names the column until a filter is chosen.
+        assert.match(all, new RegExp(`class="value[^"]*">${text('history.columns.project')}<`));
+        assert.doesNotMatch(all, /class="column-filter[^"]*active/);
         const options = [...all.matchAll(/role="menuitemradio" aria-checked="(true|false)"/g)];
         assert.deepEqual(
           options.map((match) => match[1]),
-          ['true', 'false', 'false'],
+          ['true', 'false', 'false', 'false'],
         );
+        assert.ok(all.includes(text('documents.libraries.company')));
+        assert.ok(all.includes(text('documents.libraries.projects')));
         assert.ok(all.includes('· ALP'));
-        const alpha = render(Filter, { props: { projects, selected: 'p1', onchange() {} } }).body;
+        const alpha = render(Filter, {
+          props: { projects, selected: { type: 'project', projectId: 'p1' }, onchange() {} },
+        }).body;
         assert.ok(alpha.includes(text('history.filter.label', { name: 'Alpha' })));
+        assert.match(alpha, /class="value[^"]*">Alpha</);
         assert.deepEqual(
           [...alpha.matchAll(/aria-checked="(true|false)"/g)].map((match) => match[1]),
-          ['false', 'true', 'false'],
+          ['false', 'false', 'true', 'false'],
         );
       });
     }

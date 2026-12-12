@@ -43,7 +43,17 @@ export async function runWorkspaceAccessibilityChecks(browser, origin) {
         });
       if (api === '/projects')
         return json({
-          items: [{ id: 'p', name: 'Название проекта '.repeat(10), code: 'CODE', archived: false }],
+          items: [
+            {
+              id: 'p',
+              name: 'Название проекта '.repeat(10),
+              code: 'CODE',
+              archived: false,
+              description: '',
+              member_count: 3,
+              document_count: 5,
+            },
+          ],
         });
       // FE024: a project card opens the project page (overview, members, latest documents).
       if (api === '/projects/p')

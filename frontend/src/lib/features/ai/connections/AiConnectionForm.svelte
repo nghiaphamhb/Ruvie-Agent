@@ -9,6 +9,7 @@
   import type { createEmbeddingState } from './embedding-state.svelte.ts';
   import EmbeddingModelSelector from './EmbeddingModelSelector.svelte';
   import OrganizationModelPolicyEditor from './OrganizationModelPolicyEditor.svelte';
+  import Icon from '../../../shared/Icon.svelte';
   let {
     state: owner,
     disabled = false,
@@ -164,9 +165,11 @@
     <button
       class="reload"
       type="button"
+      aria-label={$i18n.t('common.reload')}
+      title={$i18n.t('common.reload')}
       disabled={disabled || owner.busy}
       onclick={() => (owner.dirty ? (reloadConfirm = true) : notifyOperation('reload'))}
-      ><span aria-hidden="true">↻</span> {$i18n.t('common.reload')}</button
+      ><Icon name="retry" size={18} /></button
     >
   </header>
   <form
@@ -253,89 +256,92 @@
             </button>
           </div>
 
-          {#if owner.keyAction === 'replace'}
-            <div class="key-entry">
-              <input
-                id={id('llm-key')}
-                aria-label={$i18n.t('llm.org.newKey')}
-                type={showKey ? 'text' : 'password'}
-                autocomplete="off"
-                required
-                maxlength="4096"
-                bind:value={owner.apiKey}
-              />
-              <button
-                type="button"
-                class="visibility"
-                aria-label={$i18n.t('llm.org.showKey')}
-                aria-pressed={showKey}
-                onclick={() => (showKey = !showKey)}
-              >
-                <svg
-                  aria-hidden="true"
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  ><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle
-                    cx="12"
-                    cy="12"
-                    r="3"
-                  />{#if showKey}<path d="m3 3 18 18" />{/if}</svg
+          <!-- Under the key action: the new key, or a note that a key is saved. -->
+          <div class="key-extra">
+            {#if owner.keyAction === 'replace'}
+              <div class="key-entry">
+                <input
+                  id={id('llm-key')}
+                  aria-label={$i18n.t('llm.org.newKey')}
+                  type={showKey ? 'text' : 'password'}
+                  autocomplete="off"
+                  required
+                  maxlength="4096"
+                  bind:value={owner.apiKey}
+                />
+                <button
+                  type="button"
+                  class="visibility"
+                  aria-label={$i18n.t('llm.org.showKey')}
+                  aria-pressed={showKey}
+                  onclick={() => (showKey = !showKey)}
                 >
-              </button>
-            </div>
-            <p class="help">{$i18n.t('llm.org.newKeyHelp')}</p>
-          {:else if owner.metadata?.has_api_key}<p class="help">
-              {$i18n.t('llm.org.savedKey')}
-            </p>{/if}
-        </div>
-        <div class="network-settings">
-          <label class="network-mode" for={id('llm-network-mode')}>
-            {$i18n.t('ai.network.title')}
-            <select id={id('llm-network-mode')} bind:value={owner.networkMode}>
-              <option value="direct">{$i18n.t('ai.network.direct')}</option>
-              <option value="proxy">{$i18n.t('ai.network.proxy')}</option>
-            </select>
-            <svg
-              class="network-chevron"
-              aria-hidden="true"
-              width="16"
-              height="16"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"><path d="m4 6 4 4 4-4" /></svg
-            >
-          </label>
-          {#if owner.networkMode === 'proxy'}
-            <label for={id('llm-network-proxy')}>
-              {$i18n.t('ai.network.endpoint')}
-              <input
-                id={id('llm-network-proxy')}
-                type="text"
-                placeholder="socks5://127.0.0.1:12334"
-                maxlength="2048"
-                required
-                autocomplete="off"
-                aria-describedby={owner.errorCode === 'invalid_network_configuration'
-                  ? `${id('llm-network-help')} ${id('llm-network-error')}`
-                  : id('llm-network-help')}
-                aria-invalid={owner.errorCode === 'invalid_network_configuration'}
-                bind:value={owner.proxyUrl}
-              />
+                  <svg
+                    aria-hidden="true"
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    ><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle
+                      cx="12"
+                      cy="12"
+                      r="3"
+                    />{#if showKey}<path d="m3 3 18 18" />{/if}</svg
+                  >
+                </button>
+              </div>
+              <p class="help">{$i18n.t('llm.org.newKeyHelp')}</p>
+            {:else if owner.metadata?.has_api_key}<p class="help">
+                {$i18n.t('llm.org.savedKey')}
+              </p>{/if}
+          </div>
+          <div class="network-settings">
+            <label class="network-mode" for={id('llm-network-mode')}>
+              {$i18n.t('ai.network.title')}
+              <select id={id('llm-network-mode')} bind:value={owner.networkMode}>
+                <option value="direct">{$i18n.t('ai.network.direct')}</option>
+                <option value="proxy">{$i18n.t('ai.network.proxy')}</option>
+              </select>
+              <svg
+                class="network-chevron"
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"><path d="m4 6 4 4 4-4" /></svg
+              >
             </label>
-            <p id={id('llm-network-help')} class="help">{$i18n.t('ai.network.help')}</p>
-            {#if owner.errorCode === 'invalid_network_configuration'}
-              <p id={id('llm-network-error')} class="error" role="alert">
-                {$i18n.t('ai.network.invalid')}
-              </p>
+            {#if owner.networkMode === 'proxy'}
+              <label for={id('llm-network-proxy')}>
+                {$i18n.t('ai.network.endpoint')}
+                <input
+                  id={id('llm-network-proxy')}
+                  type="text"
+                  placeholder="socks5://127.0.0.1:12334"
+                  maxlength="2048"
+                  required
+                  autocomplete="off"
+                  aria-describedby={owner.errorCode === 'invalid_network_configuration'
+                    ? `${id('llm-network-help')} ${id('llm-network-error')}`
+                    : id('llm-network-help')}
+                  aria-invalid={owner.errorCode === 'invalid_network_configuration'}
+                  bind:value={owner.proxyUrl}
+                />
+              </label>
+              <p id={id('llm-network-help')} class="help">{$i18n.t('ai.network.help')}</p>
+              {#if owner.errorCode === 'invalid_network_configuration'}
+                <p id={id('llm-network-error')} class="error" role="alert">
+                  {$i18n.t('ai.network.invalid')}
+                </p>
+              {/if}
             {/if}
-          {/if}
+          </div>
         </div>
         <div class="connection-actions">
           <p class:verified={owner.verified} role="status">
@@ -389,22 +395,9 @@
           />
         {:else}<p class="empty-policy">{$i18n.t('ai.verifyFirst')}</p>{/if}
       </section>
-      {#if (embedding && 'catalogReady' in owner && owner.catalogReady) || (!embedding && owner.verified)}
-        <button
-          type="button"
-          disabled={!owner.defaultModelId ||
-            owner.busy ||
-            (embedding &&
-              'selectModel' in owner &&
-              !owner.models.some(
-                (model) => model.id === owner.defaultModelId && model.supported && model.available,
-              ))}
-          onclick={() => notifyOperation('probe')}>{$i18n.t('ai.probe')}</button
-        >
-        {#if !embedding && 'probeSuccess' in owner && owner.probeSuccess}<p role="status">
-            {$i18n.t('ai.probeSuccess')}
-          </p>{/if}
-      {/if}
+      {#if !embedding && 'probeSuccess' in owner && owner.probeSuccess}<p role="status">
+          {$i18n.t('ai.probeSuccess')}
+        </p>{/if}
       {#if owner.verified && !owner.canApply && !owner.busy}<p role="status">
           {$i18n.t('ai.chooseModel')}
         </p>{/if}
@@ -422,9 +415,26 @@
               owner.dirty ? 'llm.org.draft' : 'ai.loaded',
             )}{/if}
         </p>
-        <button class="primary" type="submit" disabled={!owner.canApply}
-          >{$i18n.t('llm.org.apply')}</button
-        >
+        <!-- The model probe sits beside Apply; Apply stays the one primary action. -->
+        <div class="footer-actions">
+          {#if (embedding && 'catalogReady' in owner && owner.catalogReady) || (!embedding && owner.verified)}
+            <button
+              type="button"
+              disabled={!owner.defaultModelId ||
+                owner.busy ||
+                (embedding &&
+                  'selectModel' in owner &&
+                  !owner.models.some(
+                    (model) =>
+                      model.id === owner.defaultModelId && model.supported && model.available,
+                  ))}
+              onclick={() => notifyOperation('probe')}>{$i18n.t('ai.probe')}</button
+            >
+          {/if}
+          <button class="primary" type="submit" disabled={!owner.canApply}
+            >{$i18n.t('llm.org.apply')}</button
+          >
+        </div>
       </footer>
     </fieldset>
   </form>
@@ -939,5 +949,55 @@
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+  /* Step 1 in two columns: address and key action on top, network and key details below. */
+  .fields {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    grid-template-areas:
+      'url key'
+      'network extra';
+    align-items: start;
+    gap: 12px 16px;
+  }
+  .fields > label {
+    grid-area: url;
+  }
+  .fields .key-field {
+    grid-area: key;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 6px 4px;
+    padding: 0;
+  }
+  .fields .key-trigger {
+    width: 100%;
+    min-width: 0;
+  }
+  .key-extra {
+    display: grid;
+    grid-area: extra;
+    gap: 8px;
+  }
+  .fields .network-settings {
+    grid-area: network;
+    padding: 0;
+  }
+  .footer-actions {
+    display: flex;
+    flex: none;
+    gap: 8px;
+  }
+  /* Icon-only reload, square like the other icon buttons. */
+  .reload {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    padding: 0;
+  }
+  /* A successful connection check reads as success: green text next to the check. */
+  .connection-actions .verified {
+    color: #15803d;
+  }
+  :global([data-theme='dark']) .connection-actions .verified {
+    color: #86efac;
   }
 </style>

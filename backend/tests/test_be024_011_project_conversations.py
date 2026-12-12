@@ -149,6 +149,30 @@ class ProjectConversationTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/conversations/{general}", headers=self.alpha)
                          .json()["conversation"]["project"], None)
 
+    def test_history_filters_general_conversations_and_marks_them(self):
+        project = accepted(self.chat(self.alpha, project_id="project-alpha"))["conversation_id"]
+        general = accepted(self.chat(self.alpha))["conversation_id"]
+        accepted(self.chat(self.beta))
+        response = self.client.get("/conversations", headers=self.alpha)
+        flags = {item["id"]: item["general"] for item in response.json()["items"]}
+        self.assertEqual(flags, {project: False, general: True})
+        # Only the caller's general conversations; never another user's.
+        self.assertEqual(self.listed(self.alpha, scope="general"), {general: None})
+        detail = self.client.get(f"/conversations/{general}", headers=self.alpha)
+        self.assertIs(detail.json()["conversation"]["general"], True)
+        # A project conversation whose project is hidden is still not general.
+        self.set_archived(True)
+        hidden = {item["id"]: item for item in self.client.get(
+            "/conversations", headers=self.alpha).json()["items"]}
+        self.assertEqual((hidden[project]["project"], hidden[project]["general"]), (None, False))
+        self.assertEqual(self.listed(self.alpha, scope="general"), {general: None})
+        for query, code in (({"scope": "project"}, "invalid_chat_request"),
+                            ({"scope": ""}, "invalid_chat_request"),
+                            ({"scope": "general", "project_id": "project-alpha"}, "invalid_filter")):
+            with self.subTest(query=query):
+                response = self.client.get("/conversations", headers=self.alpha, params=query)
+                self.assert_error(response, 422, code)
+
     def test_project_is_null_once_the_owner_can_no_longer_open_it(self):
         member = accepted(self.chat(self.alpha, project_id="project-alpha"))["conversation_id"]
         admin = accepted(self.chat(self.chief, project_id="project-alpha"))["conversation_id"]

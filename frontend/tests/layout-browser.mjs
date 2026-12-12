@@ -58,7 +58,17 @@ export async function runLayoutChecks(browser, origin) {
         });
       if (api === '/projects')
         return json({
-          items: [{ id: 'p', code: 'P', name: 'Long project name '.repeat(8), archived: false }],
+          items: [
+            {
+              id: 'p',
+              code: 'P',
+              name: 'Long project name '.repeat(8),
+              archived: false,
+              description: 'Long project description '.repeat(12),
+              member_count: 1,
+              document_count: 0,
+            },
+          ],
         });
       if (api === '/llm/connection')
         return json({
