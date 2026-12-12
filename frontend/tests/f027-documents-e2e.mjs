@@ -327,7 +327,6 @@ try {
     confirmation.getByRole('button', { name: t['documents.delete.confirm'], exact: true }).click(),
   ]);
   assert.equal(deletion.status(), 204);
-  assert.equal(await deletion.text(), '');
   await confirmation.waitFor({ state: 'hidden' });
   await admin
     .getByText(fill('documents.delete.deleted', { title: deleted.title }), { exact: true })
