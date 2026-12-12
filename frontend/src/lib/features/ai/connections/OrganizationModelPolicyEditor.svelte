@@ -543,7 +543,6 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  /* Framed table, matching the admin Users and Projects tables. */
   .models-container:has(.model-list) {
     border: 1px solid var(--border);
     border-radius: 4px;

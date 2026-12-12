@@ -21,7 +21,6 @@
     onretryprojects?: () => void;
   } = $props();
 
-  /** A project search box appears only when the list is longer than this. */
   const SEARCH_THRESHOLD = 8;
 
   let projectQuery = $state('');
@@ -138,7 +137,6 @@
     list-style: none;
   }
   .projects {
-    /* A long project list scrolls inside the tree, not the page. */
     max-height: 60vh;
     overflow-y: auto;
   }

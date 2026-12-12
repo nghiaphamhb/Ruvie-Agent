@@ -122,7 +122,6 @@
     background: var(--surface);
     color: var(--ink);
   }
-  /* The confirm action stands out: filled like the "Create project" button. */
   .actions .primary {
     border-color: var(--ink);
     background: var(--ink);

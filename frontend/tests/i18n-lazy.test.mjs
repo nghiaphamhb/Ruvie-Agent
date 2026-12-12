@@ -40,7 +40,6 @@ test('concurrent requests share one fetch and add the catalog once', async () =>
   assert.deepEqual(await Promise.all([first, second]), [true, true]);
   assert.equal(calls, 1);
   assert.deepEqual(translator.catalogs.get('ru-RU'), { hello: 'Привет' });
-  // Once added, the catalog is not fetched again.
   assert.equal(await ensureLocale('ru-RU'), true);
   assert.equal(calls, 1);
 });
@@ -84,7 +83,6 @@ test('the app starts in the resolved locale and fetches others on demand', async
     assert.equal(state.t('auth.login'), 'Sign in');
     assert.equal(await setLocale('invalid'), false);
     assert.equal(state.locale, 'en-US');
-    // The latest of two quick choices wins, even while the earlier one loads.
     const [first, second] = await Promise.all([setLocale('ru-RU'), setLocale('vi-VN')]);
     assert.deepEqual([first, second], [true, true]);
     assert.equal(state.locale, 'vi-VN');

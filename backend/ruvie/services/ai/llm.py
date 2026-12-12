@@ -13,7 +13,6 @@ from ruvie.contracts.llm import (
 )
 from ruvie.models import OrganizationLlmSettings, UserLlmSettings
 from ruvie.services.accounts import AdminAccountService
-from ruvie.services.audit import AuditEventWriter
 from ruvie.services.ai.secrets import LlmSecretStore
 
 
@@ -142,7 +141,7 @@ class LlmConnectionService:
         return {'success':True,'model_id':body.model_id,'version':snapshot.version}
 
     def apply_organization(self, actor_id: str, command: OrganizationConnectionUpdateRequest):
-        """Probe then compare-and-swap the entire policy and its audit in one transaction."""
+        """Probe then compare-and-swap the entire policy in one transaction."""
         body = OrganizationConnectionUpdateRequest.model_validate(command.model_dump(exclude_unset=True))
         snapshot, provider, network = self._draft_provider(actor_id, body)
         catalog = self._adapter(provider, network).list_models()
@@ -161,9 +160,6 @@ class LlmConnectionService:
                      default_model_id=body.default_model_id, updated_by=actor_id))
             if changed.rowcount != 1:
                 raise LlmConfigurationConflict()
-            AuditEventWriter.append(self.session, actor_id, action='llm.organization_settings.update',
-                                    resource_type='organization_llm', resource_id='1', outcome='allow',
-                                    reason=f'version:{snapshot.version}->{snapshot.version + 1};models:{len(body.allowed_model_ids)};key:{body.key_action};network:{network.mode}')
             result = self._metadata(self._snapshot())
             self.session.commit()
             return result

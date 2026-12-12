@@ -48,8 +48,6 @@ class ConversationScopeTests(unittest.TestCase):
         self.alpha = self.headers("alpha@example.test")
         self.chief = self.headers("chief@example.test")
 
-    # ----- helpers -----------------------------------------------------------
-
     def upload(self, target, secret):
         """Store one ready-to-ingest text document through the real upload service."""
         with self.factory() as db:
@@ -92,8 +90,6 @@ class ConversationScopeTests(unittest.TestCase):
         with self.factory() as db:
             return db.scalar(select(text("count(*)")).select_from(ChatTurn))
 
-    # ----- retrieval scope -----------------------------------------------------
-
     def test_project_conversation_uses_its_project_and_company_only(self):
         scope = AuthorizedScope.for_conversation("alpha", "project-alpha")
         self.assertEqual(self.retrieved("alpha", scope), {self.documents[COMPANY], self.documents[ALPHA]})
@@ -128,8 +124,6 @@ class ConversationScopeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.retrieved("alpha", AuthorizedScope.for_conversation("beta", "project-beta"))
 
-    # ----- reused answers --------------------------------------------------------
-
     def test_earlier_answers_are_reused_only_inside_the_conversation_scope(self):
         with self.factory() as db:
             chunks = dict(db.execute(select(DocumentChunk.document_id, DocumentChunk.id)).all())
@@ -142,8 +136,6 @@ class ConversationScopeTests(unittest.TestCase):
                              {self.documents[COMPANY]})
             self.assertEqual({d for d, _ in service.verified_context_sources("alpha", sources, alpha)},
                              {self.documents[COMPANY], self.documents[ALPHA]})
-
-    # ----- per-turn access check ---------------------------------------------------
 
     def assert_denied(self, response):
         self.assertEqual(response.status_code, 403, response.text)

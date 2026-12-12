@@ -91,7 +91,6 @@ test('documents table renders localized columns, metadata and list states', asyn
         const view = render(View, { props: { documents: owner } }).body;
         assert.match(view, /id="documents-heading"[^>]*data-view-heading/);
         assert.ok(view.includes(caption));
-        // A chosen library is the title; the page name moves to a line above it.
         const heading = (output) =>
           output
             .match(/<h1\b[^>]*id="documents-heading"[^>]*>([\s\S]*?)<\/h1>/)?.[1]
@@ -114,7 +113,6 @@ test('documents table renders localized columns, metadata and list states', asyn
           ...view.matchAll(/<span\b[^>]*class="[^"]*\bsr-only\b[^"]*"[^>]*>([^<]*)<\/span>/g),
         ].map((match) => match[1]);
         assert.ok(hiddenLabels.includes(current.t('documents.searchLabel')));
-        // The status filter is a menu in the Status column header, named by that column.
         assert.match(
           view,
           new RegExp(`role="menu"[^>]*aria-label="${current.t('documents.columns.status')}"`),
@@ -127,7 +125,6 @@ test('documents table renders localized columns, metadata and list states', asyn
         assert.ok(reload[0].includes(`title="${current.t('common.reload')}"`));
         assert.equal(reload[1].replace(/<[^>]*>/g, '').trim(), '');
         assert.match(reload[1], /<svg\b[^>]*aria-hidden="true"/);
-        // The chosen status is checked in the Status header menu.
         assert.match(
           view,
           new RegExp(
@@ -158,7 +155,6 @@ test('documents table renders localized columns, metadata and list states', asyn
         }).body;
         assert.ok(filteredView.includes(current.t('documents.noResults')));
         let previous = -1;
-        // The format is a badge in the Title cell, not a column of its own.
         for (const field of ['title', 'status', 'uploadedAt', 'uploader']) {
           const index = output.indexOf(current.t(`documents.columns.${field}`));
           assert.ok(index > previous, field);
@@ -172,7 +168,6 @@ test('documents table renders localized columns, metadata and list states', asyn
         assert.match(cells[0][1], /<svg\b[^>]*aria-hidden="true"/);
         assert.ok(cells[0][1].includes('Long title '.repeat(30)));
         assert.match(cells[0][1], /<span\b[^>]*class="[^"]*\bformat\b[^"]*"[^>]*>PDF<\/span>/);
-        // A long title is cut with an ellipsis; its tooltip keeps the full escaped title.
         assert.match(cells[0][1], /class="[^"]*\btitle-text\b[^"]*"[^>]*title="&lt;script>unsafe/);
         assert.match(cells[1][1], /<span\b[^>]*class="[^"]*\bdot\b[^"]*"[^>]*aria-hidden="true"/);
         assert.ok(cells[1][1].includes(current.t('upload.status.ready')));
@@ -213,7 +208,6 @@ test('documents table renders localized columns, metadata and list states', asyn
         assert.match(loadMore[0][0], /class="[^"]*\btext-button\b/);
         assert.match(loadMore[0][1], /<svg\b[^>]*aria-hidden="true"/);
         assert.ok(!html({ hasMore: false }).includes(current.t('documents.loadMore')));
-        // Rows scroll inside one frame; the footer below it counts the rows and loads more.
         assert.match(
           output,
           /<\/div>\s*(?:<!--[^>]*-->\s*)*<\/div>\s*(?:<!--[^>]*-->\s*)*<div class="footer/,

@@ -72,14 +72,11 @@ test('model policy editor renders heading, help, labels, and all model entries w
     },
   });
 
-  // Heading & help
   assert.match(body, /Chính sách mô hình/);
   assert.match(body, /Cấu hình các mô hình LLM được phép sử dụng/);
 
-  // Search input & label
   assert.match(body, /Tìm kiếm mô hình/);
 
-  // Model names and IDs
   assert.match(body, /Llama 3 8B/);
   assert.match(body, /meta-llama\/llama-3-8b/);
   assert.match(body, /GPT-4o/);
@@ -87,7 +84,6 @@ test('model policy editor renders heading, help, labels, and all model entries w
   assert.match(body, /Claude 3 Opus/);
   assert.match(body, /anthropic\/claude-3-opus/);
 
-  // Unavailable badge
   assert.match(body, /Không khả dụng/);
 });
 
@@ -133,7 +129,6 @@ test('model policy editor displays error message with role="alert"', async () =>
 test('model policy editor reflects checked, default and disabled semantics', async () => {
   const Editor = await loadEditor();
 
-  // Test normal checked states
   const { body: normalBody } = render(Editor, {
     props: {
       id: 'org-models',
@@ -147,18 +142,12 @@ test('model policy editor reflects checked, default and disabled semantics', asy
     },
   });
 
-  // Checkbox for allowed model is checked
   assert.match(normalBody, /type="checkbox"[^>]*checked/);
-  // Radio for default model is checked
   assert.match(normalBody, /type="radio"[^>]*checked/);
 
-  // Claude 3 Opus is unavailable and not allowed, so its checkbox must be disabled
-  // Check that disabled attribute is present for Claude's checkbox
   assert.match(normalBody, /type="checkbox"[^>]*disabled/);
-  // Claude's radio must also be disabled
   assert.match(normalBody, /type="radio"[^>]*disabled/);
 
-  // Test fully disabled component
   const { body: disabledBody } = render(Editor, {
     props: {
       id: 'org-models',
@@ -172,7 +161,6 @@ test('model policy editor reflects checked, default and disabled semantics', asy
     },
   });
 
-  // All inputs must be disabled
   const searchDisabled = disabledBody.match(/type="search"[^>]*disabled/);
   assert.ok(searchDisabled, 'Search input should be disabled when component is disabled');
 });
@@ -205,14 +193,12 @@ test('model policy editor instances isolate IDs and radio groups', async () => {
     },
   });
 
-  // Radio groups must be unique
   const radioGroup1 = body1.match(/name="([^"]+)"/)?.[1];
   const radioGroup2 = body2.match(/name="([^"]+)"/)?.[1];
   assert.ok(radioGroup1, 'Instance 1 must have a radio group name');
   assert.ok(radioGroup2, 'Instance 2 must have a radio group name');
   assert.notEqual(radioGroup1, radioGroup2, 'Radio group names must not collide');
 
-  // Input IDs must have instance ID prefix
   assert.match(body1, /id="inst-1/);
   assert.match(body2, /id="inst-2/);
   assert.doesNotMatch(body1, /id="inst-2/);

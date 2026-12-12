@@ -10,12 +10,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from ruvie.config import EmbeddingProfile
-from ruvie.models import AuditEvent, Base, Document, IngestionJob, Membership, Project, User
+from ruvie.models import Base, Document, IngestionJob, Membership, Project, User
 from ruvie.services.documents.upload import DocumentUploadService, DocumentUploadRequest, UploadTarget
 from ruvie.adapters.blob_storage import LocalBlobStore
 
 
-class F005006UploadAuditTests(unittest.TestCase):
+class F005006UploadRollbackTests(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite+pysqlite:///:memory:")
         event.listen(self.engine, "connect", lambda connection, _: connection.execute("PRAGMA foreign_keys=ON"))
@@ -39,18 +39,8 @@ class F005006UploadAuditTests(unittest.TestCase):
         self.engine.dispose()
 
     def upload(self, actor="member", project="project-alpha"):
-        return DocumentUploadRequest(actor, UploadTarget.project(project), "audit-upload", "Plan", "plan.txt", b"plan text")
+        return DocumentUploadRequest(actor, UploadTarget.project(project), "rollback-upload", "Plan", "plan.txt", b"plan text")
 
-    def test_admin_upload_persists_allow_audit_with_document(self):
-        with Session(self.engine) as session:
-            result = DocumentUploadService(session, self.blobs, self.profile).upload(self.upload())
-            audit = session.scalar(select(AuditEvent).where(AuditEvent.action == "document.upload"))
-
-            self.assertIsNotNone(session.get(Document, result.document_id))
-            self.assertIsNotNone(session.scalar(select(IngestionJob).where(IngestionJob.document_id == result.document_id)))
-            self.assertEqual((audit.actor_user_id, audit.resource_type, audit.resource_id, audit.project_id),
-                             ("member", "document", result.document_id, "project-alpha"))
-            self.assertEqual((audit.outcome, audit.reason), ("allow", "document_created"))
 
 
     def test_database_failure_after_blob_write_rolls_back_and_removes_blob(self):
@@ -66,7 +56,6 @@ class F005006UploadAuditTests(unittest.TestCase):
         with Session(self.engine) as session:
             self.assertEqual(session.scalar(select(Document.id)), None)
             self.assertEqual(session.scalar(select(IngestionJob.id)), None)
-            self.assertEqual(session.scalar(select(AuditEvent.id)), None)
         self.assertEqual([path for path in Path(self.directory.name).rglob("*") if path.is_file()], [])
 
 

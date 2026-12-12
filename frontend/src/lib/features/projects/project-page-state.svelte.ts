@@ -11,7 +11,6 @@ import {
   type ProjectOverview,
 } from './projects-api.ts';
 
-/** How many recent documents the Overview tab lists. */
 export const LATEST_DOCUMENTS_LIMIT = 5;
 
 /** True when the server says this user cannot open the project (404). */
@@ -56,7 +55,6 @@ export function createProjectPageState({
     latest: [] as LibraryDocument[],
     loading: false,
     loaded: false,
-    // Any other failure keeps the page open with a retry button.
     error: null as 'load_failed' | null,
   });
   let disposed = false;

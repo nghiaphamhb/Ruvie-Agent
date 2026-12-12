@@ -454,7 +454,6 @@
               >{/if}
             {#each adminState.users as user (user.id)}
               <tr>
-                <!-- Name cell: initial avatar, name ("you" on the actor's row), email below. -->
                 <td
                   ><span class="user-cell"
                     ><span class="avatar" aria-hidden="true">{initial(user.display_name)}</span
@@ -615,7 +614,6 @@
           </tbody>
         </table>
       </div>
-      <!-- Paging controls appear only when the list spans more than one page. -->
       {#if adminState.total > pageSize}<footer class="pagination">
           <div>
             <button
@@ -930,7 +928,6 @@
     border: 1px solid var(--border);
     border-radius: 4px;
   }
-  /* The table sits in a bordered frame, like the Documents table. */
   .table-scroll {
     width: 100%;
     overflow-x: auto;
@@ -1047,7 +1044,6 @@
   .pagination {
     color: var(--muted);
   }
-  /* "Online" is green text; other times are plain text, without a dot. */
   .presence.online {
     color: #15803d;
   }

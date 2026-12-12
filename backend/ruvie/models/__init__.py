@@ -10,7 +10,6 @@ from .documents import (
     IngestionJob,
     IngestionJobState,
 )
-from .audit import AuditEvent
 from .llm import OrganizationLlmSettings, UserLlmSettings
 from .embedding import OrganizationEmbeddingSettings
 from .chat import (ChatConversation, ChatTurn, ChatGenerationAttempt, ChatAttemptSource,
@@ -36,5 +35,4 @@ __all__ = [
     "IngestionJob",
     "IngestionJobState",
     "MAX_DOCUMENT_BYTES",
-    "AuditEvent",
 ]

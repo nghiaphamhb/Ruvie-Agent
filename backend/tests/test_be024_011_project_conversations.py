@@ -49,8 +49,6 @@ class ProjectConversationTests(unittest.TestCase):
         self.beta = self.headers("beta@example.test")
         self.chief = self.headers("chief@example.test")
 
-    # ----- helpers -----------------------------------------------------------
-
     def headers(self, email):
         csrf, token = self.fixture._login(email)
         self.client.cookies.clear()
@@ -79,8 +77,6 @@ class ProjectConversationTests(unittest.TestCase):
     def assert_error(self, response, status, code):
         self.assertEqual(response.status_code, status, response.text)
         self.assertEqual(response.json(), {"detail": {"code": code}})
-
-    # ----- create --------------------------------------------------------------
 
     def test_member_creates_a_project_conversation_whose_first_turn_uses_the_project(self):
         response = self.chat(self.alpha, project_id="project-alpha")
@@ -127,8 +123,6 @@ class ProjectConversationTests(unittest.TestCase):
         self.assert_error(self.chat(self.alpha, request_id, project_id="project-beta"), 409, "request_conflict")
         self.assert_error(self.chat(self.alpha, request_id), 409, "request_conflict")
         self.assertEqual(self.counts(), before)
-
-    # ----- list, detail, rename ---------------------------------------------------
 
     def test_history_filters_by_project_and_returns_the_project(self):
         project = accepted(self.chat(self.alpha, project_id="project-alpha"))["conversation_id"]

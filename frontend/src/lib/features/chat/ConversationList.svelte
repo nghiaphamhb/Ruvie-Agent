@@ -37,19 +37,16 @@
       ...timeOptions,
     }),
   );
-  // This year's dates leave out the year; older ones keep it.
   const thisYearFormatter = $derived(
     new Intl.DateTimeFormat($i18n.locale, { month: '2-digit', day: '2-digit', ...timeOptions }),
   );
   const fullFormatter = $derived(
     new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'full', timeStyle: 'short' }),
   );
-  /** Parse an ISO time; an invalid value gives null. */
   function parsed(value: string) {
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? null : date;
   }
-  /** Format an ISO time for the Updated column; an invalid value shows nothing. */
   function updated(value: string) {
     const date = parsed(value);
     if (!date) return '';
@@ -119,7 +116,6 @@
     };
   });
 
-  /** Arrow, Home and End keys move between menu items; Tab closes the menu. */
   function menuKey(event: KeyboardEvent) {
     const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button')];
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -386,7 +382,6 @@
     white-space: nowrap;
     text-align: left;
   }
-  /* History view: bordered list with Title, Project and Updated columns. */
   .detailed {
     gap: 0;
     border: 1px solid var(--border);

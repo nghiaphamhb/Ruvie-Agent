@@ -328,7 +328,6 @@ class SourceAuthorizationTests(_HistoryFixture):
         self.assertTrue(hidden[0]['content_unavailable'])
         self.assertEqual(hidden[1]['question'],'Independent')
         self.assertNotIn('private://',str(hidden))
-        # Rejoining restores access; leaving revokes it again.
         document=self.db.get(Document,'document')
         member=Membership(id='history-membership',user_id='owner',project_id='project')
         self.db.add(member)

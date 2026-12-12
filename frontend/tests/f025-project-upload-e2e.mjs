@@ -181,7 +181,6 @@ try {
       .waitFor();
   }
 
-  /** Send one question; return the /chat response status. */
   async function ask(page, question) {
     await page.getByRole('button', { name: 'Chọn model', exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('[aria-label="Chọn model"]').disabled);
@@ -199,7 +198,6 @@ try {
     return response.status();
   }
 
-  // 1. Admin: library tree -> project A -> upload; the dialog has the fixed project scope.
   const admin = await login('alpha@example.test');
   await openDocuments(admin);
   await treeProject(admin, projectA.name).click();
@@ -207,7 +205,6 @@ try {
   await library(admin).getByText(files[0].title, { exact: true }).waitFor();
   step();
 
-  // 2. Admin: "All" -> upload asks for the target; no archived project; submit waits for it.
   await admin
     .getByRole('button', { name: t['documents.libraries.all'], exact: true })
     .first()
@@ -215,7 +212,6 @@ try {
   await upload(admin, files[1], { pick: true });
   step();
 
-  // 3. Admin: the archived project offers no upload.
   await Promise.all([
     admin.waitForResponse((r) => new URL(r.url()).searchParams.get('project_id') === archived.id),
     treeProject(admin, archived.name).click(),
@@ -223,7 +219,6 @@ try {
   assert.equal(await addButton(admin).count(), 0);
   step();
 
-  // 4. Admin: project page -> Documents tab -> upload into its project, no picker.
   const polls = [];
   admin.on('response', (r) => {
     const match = new URL(r.url()).pathname.match(/^\/documents\/([^/]+)\/status$/);
@@ -233,7 +228,6 @@ try {
   await upload(admin, files[2]);
   step();
 
-  // 5. The worker drains the jobs: all three rows turn ready without a reload.
   const rowStatuses = () =>
     admin.evaluate(() =>
       [...document.querySelectorAll('section[aria-labelledby="documents-heading"] tbody tr')].map(
@@ -263,7 +257,6 @@ try {
   }
   step();
 
-  // 5b. Overview caught up without a page reload: three ready documents, all listed as latest.
   await admin.getByRole('tab', { name: t['projectPage.tabs.overview'], exact: true }).click();
   // The overview reuses DocumentsTable (F026); `.title` also holds the format badge.
   const latest = admin.locator('.latest tbody .title-text');
@@ -280,8 +273,6 @@ try {
     .waitFor();
   step();
 
-  // 5c. Project archived while the admin uploads from its page: the server answers 409, and the
-  // reloaded overview (onprojectsstale) shows the archived badge and removes the upload button.
   await admin.goto(`${origin}/?view=project&project=project-alpha`);
   await admin.locator('#project-heading', { hasText: 'Alpha project' }).waitFor();
   await admin.getByRole('tab', { name: t['projectPage.tabs.documents'], exact: true }).click();
@@ -325,7 +316,6 @@ try {
   await addButton(admin).first().waitFor({ state: 'detached' });
   step();
 
-  // 6. Member beta sees the three documents in the library tree and on the project page.
   const member = await login('beta@example.test');
   await openDocuments(member);
   await treeProject(member, projectA.name).click();
@@ -336,7 +326,6 @@ try {
   assert.equal(await addButton(member).count(), 0);
   step();
 
-  // 7. Outsider gamma: project A is not in the tree and no document is listed.
   const outsider = await login('gamma@example.test');
   await openDocuments(outsider);
   await library(outsider).locator('.empty').waitFor();
@@ -345,7 +334,6 @@ try {
     assert.equal(await outsider.getByText(file.title, { exact: true }).count(), 0);
   step();
 
-  // 8. Beta asks in a project chat, then in a general chat (prompts are checked by Python).
   await member.goto(`${origin}/?view=project&project=${projectA.id}`);
   await member.locator('#project-heading', { hasText: projectA.name }).waitFor();
   await member.getByRole('button', { name: t['projectPage.newChat'], exact: true }).click();

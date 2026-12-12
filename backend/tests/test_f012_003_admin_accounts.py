@@ -15,9 +15,9 @@ from sqlalchemy.pool import StaticPool
 
 import test_f005_007_e2e as fixtures
 from ruvie.contracts.admin import CreateAccountRequest
-from ruvie.models import AuditEvent, AuthSession, Base, Document, Membership, User
+from ruvie.models import AuthSession, Base, Document, Membership, User
 from ruvie.services.documents.access import DocumentAccessService
-from ruvie.services.audit import AuditEventWriter
+from sqlalchemy.orm import Session
 from ruvie.services.auth import AuthService, hash_password, verify_password
 
 PASSWORD = " account-test-password "
@@ -51,7 +51,7 @@ class AdminAccountServiceTests(AccountHelpers, unittest.TestCase):
         self.db.commit()
         self.service = self.admin.AdminAccountService(self.db)
 
-    def test_default_user_has_safe_metadata_audit_and_no_new_session_or_grants(self):
+    def test_default_user_has_safe_metadata_and_no_new_session_or_grants(self):
         session = AuthService(self.db).create_session("actor")
         result = self.service.create_account("actor", self.command())
         self.assertEqual(result.user.model_dump(), {
@@ -64,14 +64,8 @@ class AdminAccountServiceTests(AccountHelpers, unittest.TestCase):
             self.assertFalse(verify_password(PASSWORD.strip(), user.password_hash))
             self.assertEqual(fresh.query(AuthSession).count(), 1)
             self.assertEqual(fresh.query(Membership).count(), 0)
-            event = fresh.scalar(select(AuditEvent))
-            self.assertEqual(fresh.query(AuditEvent).count(), 1)
-            self.assertEqual((event.actor_user_id, event.resource_id, event.resource_type,
-                              event.action, event.outcome, event.reason, event.project_id),
-                             ("actor", user.id, "user", "account.create", "allow", "created_as_user", None))
             for secret in (PASSWORD, user.password_hash, session.token, session.csrf_token):
                 self.assertNotIn(secret, repr(result))
-                self.assertNotIn(secret, repr(event.__dict__))
         resolved = AuthService(self.db).resolve_session(session.token)
         self.assertEqual((resolved.user.id, resolved.csrf_token), ("actor", session.csrf_token))
         self.assertIsNotNone(AuthService(self.db).authenticate("NEW@example.test", PASSWORD))
@@ -84,8 +78,6 @@ class AdminAccountServiceTests(AccountHelpers, unittest.TestCase):
                 email=f"child-{role}@example.test", system_role=role))
             self.assertEqual(child.user.system_role, role)
         self.assertEqual(self.db.query(AuthSession).count(), 0)
-        self.assertEqual([event.reason for event in self.db.scalars(select(AuditEvent))],
-                         ["created_as_admin", "created_as_user", "created_as_admin"])
 
     def test_missing_inactive_and_ordinary_actors_cannot_create_or_lookup(self):
         for actor_id, active, role, error_name in (
@@ -103,7 +95,6 @@ class AdminAccountServiceTests(AccountHelpers, unittest.TestCase):
                 with self.assertRaises(error):
                     self.service.lookup_account(actor_id, "actor@example.test")
                 self.assertEqual(self.db.query(User).count(), 1)
-                self.assertEqual(self.db.query(AuditEvent).count(), 0)
 
     def test_cached_role_and_activity_are_reloaded_before_authorization(self):
         cached_actor = self.service.require_admin("actor")
@@ -133,7 +124,6 @@ class AdminAccountServiceTests(AccountHelpers, unittest.TestCase):
         self.assertEqual((existing.password_hash, existing.system_role, existing.display_name), before)
         self.assertFalse(existing.is_active)
         self.assertEqual(self.db.query(User).count(), 2)
-        self.assertEqual(self.db.query(AuditEvent).count(), 1)
 
     def test_lookup_normalizes_exact_email_and_returns_inactive_safe_summary(self):
         created = self.service.create_account("actor", self.command())
@@ -147,7 +137,6 @@ class AdminAccountServiceTests(AccountHelpers, unittest.TestCase):
         for email in ("absent@example.test", "%@example.test", "new-other@example.test"):
             self.assertEqual(self.service.lookup_account("actor", email).model_dump(), {"users": []})
         self.assertEqual(self.db.query(AuthSession).count(), 0)
-        self.assertEqual(self.db.query(AuditEvent).count(), 1)
 
     def test_lookup_rejects_invalid_missing_and_non_string_email(self):
         for email in (None, 42, "", " ", "new", "new@example.test trailing", "x" * 321):
@@ -172,14 +161,12 @@ class AdminAccountServiceTests(AccountHelpers, unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValidationError):
                 self.service.create_account("actor", command)
         self.assertEqual(self.db.query(User).count(), 1)
-        self.assertEqual(self.db.query(AuditEvent).count(), 0)
 
-    def test_hash_failure_creates_no_account_or_audit(self):
+    def test_hash_failure_creates_no_account(self):
         with patch.object(self.admin, "hash_password", side_effect=RuntimeError(PASSWORD)):
             with self.assertRaises(RuntimeError):
                 self.service.create_account("actor", self.command())
         self.assertEqual(self.db.query(User).count(), 1)
-        self.assertEqual(self.db.query(AuditEvent).count(), 0)
 
     def test_non_email_constraint_failure_is_not_reported_as_email_taken(self):
         self.db.add(User(id="collision", display_name="Collision", email="collision@example.test"))
@@ -189,7 +176,6 @@ class AdminAccountServiceTests(AccountHelpers, unittest.TestCase):
             with self.assertRaises(IntegrityError):
                 self.service.create_account("actor", self.command())
         self.assertEqual(self.db.query(User).count(), 2)
-        self.assertEqual(self.db.query(AuditEvent).count(), 0)
 
 
 class AdminAccountPostgresTests(AccountHelpers, unittest.TestCase):
@@ -212,7 +198,7 @@ class AdminAccountPostgresTests(AccountHelpers, unittest.TestCase):
                 db.get(User, actor_id).system_role = "admin"
             db.commit()
 
-    def test_two_admins_racing_on_case_variant_email_create_one_account_and_one_audit(self):
+    def test_two_admins_racing_on_case_variant_email_create_one_account(self):
         barrier = threading.Barrier(2)
 
         def synchronized_hash(password):
@@ -238,7 +224,6 @@ class AdminAccountPostgresTests(AccountHelpers, unittest.TestCase):
         with self.factory() as db:
             users = list(db.scalars(select(User).where(User.email == "race@example.test")))
             self.assertEqual(len(users), 1)
-            self.assertEqual(db.query(AuditEvent).filter_by(resource_id=users[0].id).count(), 1)
             self.assertEqual(db.query(AuthSession).count(), 0)
 
     def test_pending_demotion_is_observed_after_waiting_for_actor_row_lock(self):
@@ -276,25 +261,22 @@ class AdminAccountPostgresTests(AccountHelpers, unittest.TestCase):
                 future.result(timeout=10)
         with self.factory() as db:
             self.assertIsNone(db.scalar(select(User).where(User.email == "new@example.test")))
-            self.assertEqual(db.query(AuditEvent).count(), 0)
 
-    def test_audit_failure_rolls_back_flushed_account_and_event(self):
-        append = AuditEventWriter.append
+    def test_flushed_commit_failure_rolls_back_flushed_account(self):
 
-        def fail(*args, **kwargs):
-            append(*args, **kwargs)
+        def fail(db):
+            db.flush()
             raise SQLAlchemyError(PASSWORD)
 
         with self.factory() as db:
-            with patch.object(AuditEventWriter, "append", side_effect=fail):
+            with patch.object(Session, "commit", autospec=True, side_effect=fail):
                 with self.assertRaises(SQLAlchemyError):
                     self.admin.AdminAccountService(db).create_account("alpha", self.command())
         with self.factory() as db:
             self.assertIsNone(db.scalar(select(User).where(User.email == "new@example.test")))
-            self.assertEqual(db.query(AuditEvent).count(), 0)
             self.assertEqual(db.query(AuthSession).count(), 0)
 
-    def test_commit_failure_rolls_back_account_and_audit_without_revoking_existing_session(self):
+    def test_commit_failure_rolls_back_account_without_revoking_existing_session(self):
         with self.factory() as db:
             existing = AuthService(db).create_session("alpha")
 
@@ -307,7 +289,6 @@ class AdminAccountPostgresTests(AccountHelpers, unittest.TestCase):
                     self.admin.AdminAccountService(db).create_account("alpha", self.command())
         with self.factory() as db:
             self.assertIsNone(db.scalar(select(User).where(User.email == "new@example.test")))
-            self.assertEqual(db.query(AuditEvent).count(), 0)
             resolved = AuthService(db).resolve_session(existing.token)
             self.assertEqual((resolved.user.id, resolved.csrf_token), ("alpha", existing.csrf_token))
             self.assertEqual(db.query(AuthSession).count(), 1)

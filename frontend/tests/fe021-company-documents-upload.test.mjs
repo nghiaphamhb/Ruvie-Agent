@@ -639,7 +639,6 @@ test('a company receipt is not added while a project library is listed', async (
     library: { type: 'company', project: null },
   });
 
-  // Back on the company library, the receipt shows with its company library.
   await state.setLibrary({ type: 'company' });
   const added = state.items.find((item) => item.document_id === 'new');
   assert.deepEqual(added?.library, { type: 'company', project: null });

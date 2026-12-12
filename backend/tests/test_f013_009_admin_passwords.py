@@ -11,7 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from ruvie.api.admin.users import router
 from ruvie.api.auth import router as auth_router
-from ruvie.models import AuditEvent, AuthSession, Base, User
+from ruvie.models import AuthSession, Base, User
 from ruvie.services.auth import hash_password, verify_password
 
 ORIGIN = "https://password-reset.test"
@@ -87,12 +87,7 @@ class AdminPasswordApiTests(unittest.TestCase):
         }).status_code, 200)
         with self.factory() as db:
             user = db.get(User, "target")
-            event = db.scalar(select(AuditEvent).where(
-                AuditEvent.action == "account.update", AuditEvent.resource_id == "target",
-            ))
             self.assertNotEqual(user.password_hash, OLD_PASSWORD)
-            self.assertEqual(event.reason, "updated_password")
-            self.assertNotIn(NEW_PASSWORD, event.reason)
             self.assertEqual(db.query(AuthSession).filter_by(user_id="target").count(), 1)
             self.assertEqual(db.query(AuthSession).filter_by(user_id="actor").count(), 1)
 

@@ -31,7 +31,6 @@ class Thing(BaseModel):
 
 class OrderedRoute(SafeRoute):
     origin_code = "origin_bad"
-    # Rows are tried in order, like an except chain.
     errors = ((Specific, 409, "specific"), (Base, 400, "base"))
 
 

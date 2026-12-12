@@ -91,7 +91,6 @@ class CompanyIngestionTests(unittest.TestCase):
             self.assertTrue(chunks)
             for chunk in chunks:
                 self.assertEqual(len(chunk.embedding), 1024)
-                # Plain text has no pages.
                 self.assertEqual((chunk.page_start, chunk.page_end), (None, None))
             self.assertEqual(db.get(Document, document_id).embedding_model_id, "baai/bge-m3")
             job = db.scalar(select(IngestionJob).where(IngestionJob.document_id == document_id))

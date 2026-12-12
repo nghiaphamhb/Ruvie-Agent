@@ -16,7 +16,7 @@ from sqlalchemy import select
 import uvicorn
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, AuthSession, Membership, User
+from ruvie.models import AuthSession, Membership, User
 
 PASSWORD = " provisioned-password-123 "
 PRIVATE_TEXT = "F012_PRIVATE_GUIDE"
@@ -148,13 +148,9 @@ class AccountsEndToEndTests(unittest.TestCase):
                 created = list(db.scalars(select(User).where(User.email.like("%@accounts.test"))))
                 self.assertEqual(len(created), 5)
                 self.assertEqual(sorted(user.system_role for user in created), ["admin", "admin", "user", "user", "user"])
-                self.assertEqual(db.query(AuditEvent).filter_by(action="account.create").count(), 5)
                 manager = next(user for user in created if user.email == "manager@accounts.test")
                 for user in created:
                     self.assertEqual(db.query(Membership).filter_by(user_id=user.id).count(), 0)
-                    event = db.scalar(select(AuditEvent).where(AuditEvent.action == "account.create", AuditEvent.resource_id == user.id))
-                    self.assertEqual(event.actor_user_id, manager.id if user.email.startswith("delegated-") else "alpha")
-                    self.assertNotIn(PASSWORD, event.reason)
         finally:
             server.should_exit = True
             thread.join(timeout=10)

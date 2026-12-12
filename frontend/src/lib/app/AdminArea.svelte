@@ -45,11 +45,9 @@
     onprojectschanged: () => void;
     onopenproject: (projectId: string) => void;
     theme: ReturnType<typeof createThemeState>;
-    /** True while the admin Settings tab is shown to a current administrator. */
     settingsActive: boolean;
     organizationLlm: ReturnType<typeof createOrganizationLlmState>;
     embedding: ReturnType<typeof createEmbeddingState>;
-    /** Locks the connection forms while a chat or sign-in action runs. */
     formsDisabled: boolean;
     /** The connection tab shown in admin Settings; kept by WorkspacePage across mounts. */
     aiConnection: 'reply' | 'embedding';

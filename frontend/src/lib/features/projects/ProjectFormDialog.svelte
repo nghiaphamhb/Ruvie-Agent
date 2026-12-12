@@ -36,7 +36,6 @@
   let errors = $state<Partial<Record<Field | 'form', AdminProjectErrorCode>>>({});
   let busy = $state(false);
 
-  // Fill the fields each time the dialog opens.
   $effect(() => {
     if (!open) return;
     code = project?.code ?? '';
@@ -46,7 +45,6 @@
     busy = false;
   });
 
-  // Which input shows each server error; other codes appear above the buttons.
   const fieldOf: Partial<Record<AdminProjectErrorCode, Field>> = {
     code_invalid: 'code',
     code_immutable: 'code',

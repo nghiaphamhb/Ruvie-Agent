@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from ruvie.contracts.admin import SetAccountActivityRequest
-from ruvie.models import AuditEvent, AuthSession, Base, User
+from ruvie.models import AuthSession, Base, User
 from ruvie.services.accounts import AdminAccountService, LastActiveAdmin
 
 
@@ -37,32 +37,31 @@ class AccountActivityServiceTests(unittest.TestCase):
             self.assertEqual(user.system_role, 'user')
             self.assertIsNone(db.get(AuthSession, 'target-session'))
             self.assertIsNotNone(db.get(AuthSession, 'admin-session'))
-            actions = set(db.scalars(select(AuditEvent.action)))
-            self.assertEqual(actions, {'account.deactivate', 'account.activate'})
 
     def test_last_active_admin_cannot_lock_self(self):
         with self.factory() as db:
             with self.assertRaises(LastActiveAdmin):
                 AdminAccountService(db).set_account_activity('admin', 'admin', SetAccountActivityRequest(is_active=False))
 
-    def test_audit_failure_rolls_back_deactivation_and_session_removal(self):
+    def test_database_failure_rolls_back_deactivation_and_session_removal(self):
         from unittest.mock import patch
         with self.factory() as db:
-            with patch('ruvie.services.accounts.AuditEventWriter.append', side_effect=RuntimeError('audit failure')):
+            with patch.object(db, 'commit', side_effect=RuntimeError('commit failure')):
                 with self.assertRaises(RuntimeError):
                     AdminAccountService(db).set_account_activity('admin', 'target', SetAccountActivityRequest(is_active=False))
         with self.factory() as db:
             self.assertTrue(db.get(User, 'target').is_active)
             self.assertIsNotNone(db.get(AuthSession, 'target-session'))
-            self.assertEqual(list(db.scalars(select(AuditEvent))), [])
 
-    def test_repeat_lock_is_idempotent_and_does_not_duplicate_audit(self):
+    def test_repeat_lock_is_idempotent(self):
         with self.factory() as db:
             service = AdminAccountService(db)
             service.set_account_activity('admin', 'target', SetAccountActivityRequest(is_active=False))
             service.set_account_activity('admin', 'target', SetAccountActivityRequest(is_active=False))
+
         with self.factory() as db:
-            self.assertEqual(len(list(db.scalars(select(AuditEvent)))), 1)
+            self.assertFalse(db.get(User, 'target').is_active)
+            self.assertIsNone(db.get(AuthSession, 'target-session'))
 
     def test_commit_failure_rolls_back_activity_and_sessions(self):
         from unittest.mock import patch
@@ -73,13 +72,11 @@ class AccountActivityServiceTests(unittest.TestCase):
         with self.factory() as db:
             self.assertTrue(db.get(User, 'target').is_active)
             self.assertIsNotNone(db.get(AuthSession, 'target-session'))
-            self.assertEqual(list(db.scalars(select(AuditEvent))), [])
 
-    def test_inactive_account_noop_clears_stray_sessions_without_audit(self):
+    def test_inactive_account_noop_clears_stray_sessions(self):
         with self.factory() as db:
             db.get(User, 'target').is_active = False
             db.commit()
             AdminAccountService(db).set_account_activity('admin', 'target', SetAccountActivityRequest(is_active=False))
         with self.factory() as db:
             self.assertIsNone(db.get(AuthSession, 'target-session'))
-            self.assertEqual(list(db.scalars(select(AuditEvent))), [])

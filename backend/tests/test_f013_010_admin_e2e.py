@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, AuthSession, User
+from ruvie.models import AuthSession, User
 
 
 class AdminPasswordResetEndToEndTests(unittest.TestCase):
@@ -80,14 +80,6 @@ class AdminPasswordResetEndToEndTests(unittest.TestCase):
             200,
         )
         with self.factory() as db:
-            event = db.scalar(
-                select(AuditEvent).where(
-                    AuditEvent.action == "account.update",
-                    AuditEvent.resource_id == created.json()["user"]["id"],
-                )
-            )
-            self.assertEqual(event.reason, "updated_password")
-            self.assertNotIn(new_password, event.reason)
             self.assertEqual(db.query(AuthSession).filter_by(user_id="alpha").count(), 1)
 
 

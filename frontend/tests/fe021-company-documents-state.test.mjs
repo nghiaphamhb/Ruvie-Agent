@@ -363,7 +363,6 @@ test('the owner lists all libraries first, then the chosen library, and maps pro
   assert.deepEqual([...state.items], []);
   assert.equal(state.error, 'project_unavailable');
 
-  // Choosing the same library again sends nothing; another library loads again.
   await state.setLibrary({ type: 'project', projectId: 'project-1' });
   assert.equal(fetchMock.mock.callCount(), 2);
   fetchMock.mock.mockImplementation(async () => json({ items: [row], next_cursor: null }));

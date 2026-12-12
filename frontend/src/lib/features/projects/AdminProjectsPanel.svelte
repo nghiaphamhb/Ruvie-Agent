@@ -52,7 +52,6 @@
     searchTimer = setTimeout(() => admin.setQuery(searchText.trim()), 300);
   }
 
-  /** Apply a status from the Status column menu; unknown values are ignored. */
   function changeFilter(value: string) {
     const filter = filters.find((item) => item.value === value);
     if (filter) admin.setFilter(filter.value);
@@ -62,7 +61,6 @@
     dialog = null;
   }
 
-  /** Up to two letters for a project's mark: the first letters of its first two words. */
   function initials(name: string) {
     const words = name.trim().split(/\s+/).filter(Boolean);
     const letters =
@@ -72,7 +70,6 @@
     return letters.join('').toLocaleUpperCase($i18n.locale);
   }
 
-  // Visible tooltip for the icon-only row actions (same look as the Users tab).
   let tooltip = $state<{ text: string; left: number; top: number } | null>(null);
   function showTooltip(event: MouseEvent | FocusEvent, text: string) {
     const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -86,7 +83,6 @@
     tooltip = null;
   }
 
-  /** Remember a short success notice for the screen reader status line. */
   function announce(key: string, name: string) {
     notice = $i18n.t(key, { name });
   }
@@ -194,7 +190,6 @@
             {@const archived = project.archived_at !== null}
             {@const rowBusy = admin.busy === project.id}
             <tr class:archived>
-              <!-- Name cell: square initials mark, name link, one-line description below. -->
               <td class="name"
                 ><span class="project-cell"
                   ><span class="mark" aria-hidden="true">{initials(project.name)}</span><span
@@ -432,7 +427,6 @@
     border-color: var(--error);
     color: var(--error);
   }
-  /* The table sits in a bordered frame, like the Users tab. */
   .table-wrap {
     overflow-x: auto;
     border: 1px solid var(--border);
@@ -544,7 +538,6 @@
     justify-content: flex-end;
     gap: 4px;
   }
-  /* Square icon buttons, the same size as the Users tab row actions. */
   .icon-action {
     display: inline-grid;
     place-items: center;

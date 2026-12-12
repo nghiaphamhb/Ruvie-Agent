@@ -22,7 +22,6 @@ export type DocumentTitleError = 'title_required' | 'title_too_long';
 // Draft-only codes: 'file_required' matches the server code; 'file_multiple' exists only in the UI.
 export type DraftFileError = UploadFileError | 'file_required' | 'file_multiple';
 
-/** Longest wait for an upload response before its outcome counts as unknown: 5 minutes. */
 const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 
 // 'unknown': the request ended without a valid answer, so the server may have stored the file.
@@ -39,10 +38,8 @@ export type UploadFormError =
 // Shown in the Documents view after a receipt; hiddenByFilter means the new row may be filtered out.
 // library is where the document went, so the view can open that library to show it.
 export type UploadReceiptNotice = { title: string; hiddenByFilter: boolean; library: LibraryRef };
-// A followed document that reached a final status while the user was waiting.
 export type StatusAnnouncement = { title: string; status: 'ready' | 'failed' };
 
-/** Delay between status rounds while a document is pending or running. */
 const POLL_INTERVAL_MS = 2000;
 /** Each document is followed for at most 5 minutes before the user must refresh it. */
 const TRACK_LIMIT_MS = 5 * 60 * 1000;
@@ -61,7 +58,6 @@ function isTerminal(status: CompanyDocumentStatus): boolean {
 
 type KnownStatus = { status: CompanyDocumentStatus; error_code: string | null };
 
-/** Return the MIME type expected for a supported extension, or null if unsupported. */
 function expectedMimeType(extension: string): string | null {
   if (extension === 'pdf') return 'application/pdf';
   if (extension === 'txt') return 'text/plain';
@@ -143,7 +139,6 @@ export function createDocumentsState({
   const state = $state({
     query: '',
     status: undefined as CompanyDocumentStatus | undefined, // for filter
-    // Library being listed: chosen in the library tree, or fixed by a locked view.
     library: library as LibrarySelection,
     items: [] as LibraryDocument[],
     nextCursor: null as string | null,
@@ -155,7 +150,6 @@ export function createDocumentsState({
     // Upload draft lives only in memory; it is never written to storage or the URL.
     uploadOpen: false,
     draftFile: null as File | null,
-    // Library the draft goes to; null until chosen when the view lists every library.
     draftTarget: null as LibraryRef | null,
     draftTitle: '',
     // True after the user types a title, so a new file does not overwrite their text.
@@ -165,11 +159,9 @@ export function createDocumentsState({
     uploadPhase: 'idle' as UploadPhase,
     formError: null as UploadFormError | null,
     receiptNotice: null as UploadReceiptNotice | null,
-    // True when at least one document passed the 5-minute window without finishing.
     processingTimedOut: false,
     // True after a 403 admin_required, until the caller confirms the admin role again.
     uploadLocked: false,
-    // Last followed document that became ready or failed, read out by screen readers.
     statusAnnouncement: null as StatusAnnouncement | null,
   });
   let disposed = false;
@@ -183,10 +175,8 @@ export function createDocumentsState({
   // list response arrives without them.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Lookup cache, not rendered state.
   const acceptedDocuments = new Map<string, LibraryDocument>();
-  // Newest status seen per document, from receipts, list pages or status polls.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Lookup cache, not rendered state.
   const knownStatuses = new Map<string, KnownStatus>();
-  // Followed documents: document ID -> time tracking started (ms).
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Lookup cache, not rendered state.
   const tracked = new Map<string, number>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Lookup cache, not rendered state.
@@ -208,7 +198,6 @@ export function createDocumentsState({
     return listed.type === 'project' && listed.projectId === ref.project.id;
   }
 
-  /** Map a failed list request: 404 project_not_found means the project library is gone. */
   function listError(error: unknown): 'load_failed' | 'project_unavailable' {
     return error instanceof DocumentsApiError &&
       error.status === 404 &&
@@ -235,7 +224,6 @@ export function createDocumentsState({
     await reload();
   }
 
-  /** Add receipts that an older unfiltered list response does not contain yet. */
   function withAcceptedDocuments(items: LibraryDocument[]): LibraryDocument[] {
     if (isFiltered()) return items;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Temporary lookup, not reactive state.
@@ -246,7 +234,6 @@ export function createDocumentsState({
     return [...missing, ...items];
   }
 
-  /** Clear results when their search/filter context changes. */
   function resetList() {
     clearTimeout(searchTimer);
     searchTimer = undefined;
@@ -314,7 +301,6 @@ export function createDocumentsState({
     return item;
   }
 
-  /** Follow every pending or running row, including rows loaded after a page reload. */
   function trackActive(items: LibraryDocument[]) {
     for (const item of items) {
       if (isTerminal(item.status)) tracked.delete(item.document_id);
@@ -322,7 +308,6 @@ export function createDocumentsState({
     }
   }
 
-  /** Start following one document and schedule a status round. */
   function track(id: string) {
     if (!tracked.has(id)) tracked.set(id, Date.now());
     timedOutIds.delete(id);
@@ -330,7 +315,6 @@ export function createDocumentsState({
     schedulePoll();
   }
 
-  /** Schedule the next round unless one is already running or waiting. */
   function schedulePoll() {
     if (disposed || pollRunning || pollTimer !== undefined || tracked.size === 0) return;
     pollTimer = setTimeout(() => {
@@ -339,7 +323,6 @@ export function createDocumentsState({
     }, POLL_INTERVAL_MS);
   }
 
-  /** Ask once for every followed document, then schedule the next round. */
   async function pollOnce() {
     if (disposed || pollRunning) return;
     pollRunning = true;
@@ -375,7 +358,6 @@ export function createDocumentsState({
     }
   }
 
-  /** Follow documents that passed the 5-minute window again, starting a new window. */
   function refreshStatuses() {
     if (disposed) return;
     for (const id of [...timedOutIds]) track(id);
@@ -386,7 +368,6 @@ export function createDocumentsState({
     }
   }
 
-  /** Hide the receipt notice; the accepted document stays in the list. */
   function dismissReceipt() {
     if (disposed) return;
     state.receiptNotice = null;
@@ -452,7 +433,6 @@ export function createDocumentsState({
         request.signal,
       );
       if (disposed || controller !== request) return;
-      // Keep the existing order and replace duplicate IDs with server data.
       // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Temporary merge index, not reactive state.
       const documents = new Map(state.items.map((document) => [document.document_id, document]));
       const pageItems = page.items.map(withKnownStatus);
@@ -529,7 +509,6 @@ export function createDocumentsState({
     state.uploadLocked = false;
   }
 
-  /** Close the upload dialog without discarding the draft. */
   function closeUpload() {
     // While a request runs the dialog stays open, so its outcome is not lost.
     if (state.uploadPhase === 'sending') return;
@@ -564,7 +543,6 @@ export function createDocumentsState({
     state.draftFile = file;
     state.fileError = null;
     draftChanged();
-    // Replace the title only when it is empty or still the automatic suggestion.
     if (!state.draftTitleEdited || state.draftTitle.trim() === '') {
       state.draftTitle = suggestDocumentTitle(file.name);
       state.draftTitleEdited = false;
@@ -572,7 +550,6 @@ export function createDocumentsState({
     }
   }
 
-  /** Store the title typed by the user and clear the old title error. */
   function setTitle(title: string) {
     if (disposed || state.uploadPhase === 'sending') return;
     state.draftTitle = title;
@@ -581,7 +558,6 @@ export function createDocumentsState({
     draftChanged();
   }
 
-  /** Remove the selected file; the title is kept. */
   function removeFile() {
     if (disposed || state.uploadPhase === 'sending') return;
     state.draftFile = null;
@@ -589,12 +565,6 @@ export function createDocumentsState({
     draftChanged();
   }
 
-  /**
-   * Check the whole draft and show every local error at once.
-   *
-   * Returns:
-   *   True when the draft may be submitted.
-   */
   function validateDraft(): boolean {
     if (disposed) return false;
     state.fileError =
@@ -603,7 +573,6 @@ export function createDocumentsState({
     return state.fileError === null && state.titleError === null;
   }
 
-  /** Drop the draft and close the dialog. */
   function resetDraft() {
     state.uploadOpen = false;
     state.draftFile = null;
@@ -657,7 +626,6 @@ export function createDocumentsState({
     }
   }
 
-  /** Map a failed upload to field errors, a form error or the unknown phase. */
   function applyUploadError(error: unknown) {
     state.uploadPhase = 'idle';
     // The draft was discarded while the request ran (access lost): nothing to report on.

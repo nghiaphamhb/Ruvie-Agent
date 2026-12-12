@@ -5,8 +5,6 @@ import { createServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { loadState, json } from './state-loader.mjs';
 
-// FE024-008: filtered conversation lists (History view, project tab), project label, filter menu.
-
 const item = (id, project = null, general = project === null) => ({
   id,
   title: `Title ${id}`,
@@ -252,7 +250,6 @@ test('History list shows project labels and the project filter in each locale', 
         ])
           assert.notEqual(text(key), key, `${locale} has ${key}`);
 
-        // The sidebar list has no labels; the History view labels every library.
         assert.deepEqual(labels(render(List, { props: { state: owner, onselect() {} } }).body), []);
         const history = render(List, {
           props: { state: owner, onselect() {}, showProject: true },
@@ -260,7 +257,6 @@ test('History list shows project labels and the project filter in each locale', 
         assert.deepEqual(labels(history), [text('history.company'), 'Alpha', 'Beta']);
         assert.match(history, /class="project-label company[^"]*"/);
         assert.ok(history.includes(`title="${text('history.companyLibrary')}"`));
-        // Column headings and one Updated cell per row; only a hidden project shows a dash.
         assert.match(history, /class="history-head[^"]*"/);
         assert.ok(history.includes(text('history.columns.project')));
         assert.equal([...history.matchAll(/<time class="updated[^"]*" datetime=/g)].length, 4);
@@ -271,8 +267,6 @@ test('History list shows project labels and the project filter in each locale', 
         );
         assert.match(history, /class="project-label[^"]*archived/);
         assert.ok(history.includes(text('history.projectArchived', { name: 'Beta' })));
-        // Row actions: one menu button per row and one shared, closed top-layer menu
-        // (light-dismissed by the browser), never a <details> that stays open.
         for (const body of [
           history,
           render(List, { props: { state: owner, onselect() {} } }).body,
@@ -289,7 +283,6 @@ test('History list shows project labels and the project filter in each locale', 
           assert.ok(body.includes(text('history.rename')));
           assert.ok(body.includes(text('history.delete')));
         }
-        // This year's dates leave out the year; the tooltip keeps the full date.
         const year = String(new Date().getFullYear());
         const stamp = (when) =>
           render(List, {
@@ -304,7 +297,6 @@ test('History list shows project labels and the project filter in each locale', 
         assert.ok(now[1].includes(year), now[1]);
         assert.ok(stamp('2020-03-04T08:00:00Z')[2].includes('2020'));
 
-        // An empty filtered list keeps the heading with its filter and says nothing matched.
         const empty = { ...owner, conversations: [] };
         const unfiltered = render(List, {
           props: { state: empty, onselect() {}, showProject: true },
@@ -327,7 +319,6 @@ test('History list shows project labels and the project filter in each locale', 
         assert.ok(all.includes(text('history.filter.label', { name: text('history.filter.all') })));
         assert.match(all, /aria-haspopup="menu"/);
         assert.match(all, /role="menu"/);
-        // The heading names the column until a filter is chosen.
         assert.match(all, new RegExp(`class="value[^"]*">${text('history.columns.project')}<`));
         assert.doesNotMatch(all, /class="column-filter[^"]*active/);
         const options = [...all.matchAll(/role="menuitemradio" aria-checked="(true|false)"/g)];

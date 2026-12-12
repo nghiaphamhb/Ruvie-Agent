@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from ruvie.models import AuditEvent, Base, Membership, Project, User
+from ruvie.models import Base, Membership, Project, User
 from document_fixtures import add_chunk, add_job, make_document
 from ruvie.services.documents.retrieval import AuthorizedRetrievalService
 
@@ -47,28 +47,30 @@ class AuthorizedRetrievalServiceTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.engine.dispose()
 
-    def test_retrieves_only_authorized_chunks_with_citations_and_allow_audit(self) -> None:
+    def test_retrieves_only_authorized_chunks_with_citations(self) -> None:
         with Session(self.engine) as session:
             hits = AuthorizedRetrievalService(session).retrieve("alpha", [0.0] * 1024)
-        with Session(self.engine) as session:
-            audits = list(session.scalars(select(AuditEvent)))
 
         self.assertEqual({hit.chunk_id for hit in hits}, {"chunk-alpha"})
         alpha_hit = next(hit for hit in hits if hit.chunk_id == "chunk-alpha")
         self.assertEqual(alpha_hit.citation.citation_id, "document-alpha:chunk-alpha")
         self.assertEqual(alpha_hit.citation.source_hash, "1" * 64)
         self.assertEqual((alpha_hit.citation.page_start, alpha_hit.citation.page_end), (2, 3))
-        self.assertEqual([(audit.outcome, audit.reason) for audit in audits], [("allow", "authorized results")])
 
-    def test_records_safe_deny_audit_when_no_authorized_chunk_exists(self) -> None:
+    def test_returns_no_hits_when_no_authorized_chunk_exists(self) -> None:
         with Session(self.engine) as session:
             hits = AuthorizedRetrievalService(session).retrieve("beta", [0.0] * 1024)
-        with Session(self.engine) as session:
-            audit = session.scalar(select(AuditEvent))
 
         self.assertEqual(hits, [])
-        self.assertEqual((audit.outcome, audit.reason, audit.project_id), ("deny", "no authorized results", None))
-        self.assertNotIn("private", audit.resource_id)
+
+    def test_membership_revocation_removes_previously_readable_hits(self) -> None:
+        with Session(self.engine) as session:
+            service = AuthorizedRetrievalService(session)
+            self.assertEqual([hit.document_id for hit in service.retrieve("alpha", [0.1] * 1024)],
+                             ["document-alpha"])
+            session.delete(session.get(Membership, "membership"))
+            session.commit()
+            self.assertEqual(service.retrieve("alpha", [0.1] * 1024), [])
 
 
 if __name__ == "__main__":

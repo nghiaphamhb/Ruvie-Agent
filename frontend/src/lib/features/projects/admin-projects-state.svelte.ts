@@ -121,7 +121,6 @@ export function createAdminProjectsState({
     void reload();
   }
 
-  /** True when the current filter still lists this project. */
   function visible(project: AdminProject): boolean {
     if (state.filter === 'active') return project.archived_at === null;
     if (state.filter === 'archived') return project.archived_at !== null;
@@ -138,7 +137,6 @@ export function createAdminProjectsState({
     state.items = state.items.filter((item) => item.id !== projectId);
   }
 
-  /** Run one write; on success apply it, tell the Projects owner and return the project. */
   async function act(
     key: string,
     run: () => Promise<AdminProject | void>,

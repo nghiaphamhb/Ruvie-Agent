@@ -15,8 +15,6 @@ import {
   updateProject,
 } from '../src/lib/features/projects/admin-projects-api.ts';
 
-// FE024-005a: Admin → Projects API, state, table and dialogs.
-
 const project = (overrides = {}) => ({
   id: 'p1',
   code: 'alpha',
@@ -207,7 +205,6 @@ test('admin projects state lists, filters and applies lifecycle actions', async 
       );
       assert.equal(changed, 3);
 
-      // With the Active filter an archived project leaves the table.
       state.setFilter('active');
       await new Promise((resolve) => setTimeout(resolve, 0));
       const filtered = calls.filter((call) => call.url.includes('state=active'));
@@ -283,7 +280,6 @@ test('admin projects state routes failures without changing rows', async () => {
   );
   assert.equal(events.expired, 1);
 
-  // A second write waits for the first: only one request is in flight.
   events = await make(() => json(project()));
   state = events.state;
   let release;
@@ -387,7 +383,6 @@ test('admin projects UI renders the table, actions and dialogs', async (t) => {
             !archivedRow.includes(label('adminProjects.actions.archiveNamed', 'Old project')),
           );
           assert.ok(archivedRow.includes(text('adminProjects.archived')));
-          // Framed table; name cell with an initials mark and a description line below.
           assert.match(html, /class="table-wrap[^"]*"/);
           assert.deepEqual(
             [...html.matchAll(/class="mark[^"]*" aria-hidden="true">([^<]*)</g)].map((m) => m[1]),
@@ -403,11 +398,9 @@ test('admin projects UI renders the table, actions and dialogs', async (t) => {
           ]);
           // The code is a badge holding only the code, so rows can be found by it.
           assert.match(activeRow, /<span class="code[^"]*">alpha<\/span>/);
-          // Counts and status carry icons; the archived status is not the green one.
           assert.equal([...activeRow.matchAll(/class="with-icon/g)].length, 3);
           assert.match(activeRow, /class="with-icon status[^"]*"/);
           assert.match(archivedRow, /class="with-icon status[^"]*archived/);
-          // Row actions are icon buttons without visible text; the danger one is marked.
           for (const row of [activeRow, archivedRow]) {
             for (const key of [
               'adminProjects.actions.edit',
@@ -423,7 +416,6 @@ test('admin projects UI renders the table, actions and dialogs', async (t) => {
           assert.match(archivedRow, /class="icon-action danger/);
           assert.ok(html.includes(text('adminProjects.createTitle')));
           assert.ok(html.includes(text('adminProjects.search')));
-          // Status filter is a column header menu, not a select.
           assert.doesNotMatch(html, /<select\b/);
           assert.match(html, /<button[^>]*class="column-filter[^"]*"[^>]*aria-haspopup="menu"/);
           const items = [
@@ -449,7 +441,6 @@ test('admin projects UI renders the table, actions and dialogs', async (t) => {
             props: { admin: panelState({ items: [], query: 'zzz' }), onopen() {} },
           }).body;
           assert.ok(none.includes(text('adminProjects.noMatches')));
-          // A status filter with no result keeps the table header and its filter menu.
           const noArchived = render(Panel, {
             props: { admin: panelState({ items: [], filter: 'archived' }), onopen() {} },
           }).body;
@@ -503,7 +494,6 @@ test('admin projects UI renders the table, actions and dialogs', async (t) => {
             'project-description': text('adminProjects.fields.description'),
           });
           for (const id of Object.keys(labels)) assert.match(html, new RegExp(`id="${id}"`));
-          // The help text stays linked to the code input as its description.
           assert.match(
             html,
             /<input[^>]*id="project-code"[^>]*aria-describedby="project-code-help[^"]*"/,
@@ -538,7 +528,6 @@ test('admin projects UI renders the table, actions and dialogs', async (t) => {
           }).body;
           assert.doesNotMatch(archive, /<button[^>]*type="submit"[^>]*disabled/);
           assert.doesNotMatch(archive, /<input/);
-          // Archive confirms with the filled primary button; purge keeps the red danger one.
           const submitClass = (source) =>
             source.match(/<button type="submit"[^>]*class="([^"]*)"/)?.[1].split(/\s+/) ?? [];
           assert.ok(submitClass(archive).includes('primary'));

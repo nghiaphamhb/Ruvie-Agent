@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 from ruvie.services.documents.access import DocumentAccessService
 from ruvie.services.documents.retrieval import AuthorizedRetrievalService
 from document_fixtures import make_document, seed_ready_chunks
-from ruvie.models import AuditEvent, Base, Membership, Project, User
+from ruvie.models import Base, Membership, Project, User
 
 
 class F002AcceptanceTests(unittest.TestCase):
@@ -86,7 +86,7 @@ class F002AcceptanceTests(unittest.TestCase):
         self.assertEqual([document.id for document in documents], ["document-alpha", "document-beta-grant", "document-beta-private"])
         self.assertTrue(still_denied)
 
-    def test_allow_and_deny_retrievals_append_audit_events(self) -> None:
+    def test_retrieval_denies_after_membership_revocation(self) -> None:
         with Session(self.engine) as session:
             seed_ready_chunks(session)
             hits = AuthorizedRetrievalService(session).retrieve("user-alpha", [0.1] * 1024)
@@ -94,13 +94,6 @@ class F002AcceptanceTests(unittest.TestCase):
             session.delete(session.get(Membership, "membership-alpha"))
             session.commit()
             self.assertEqual(AuthorizedRetrievalService(session).retrieve("user-alpha", [0.1] * 1024), [])
-            events = list(session.scalars(select(AuditEvent)))
-        self.assertEqual(sorted(event.outcome for event in events), ["allow", "deny"])
-        self.assertEqual(next(event.resource_id for event in events if event.outcome == "allow"),
-                         "document-alpha")
-        denied = next(event for event in events if event.outcome == "deny")
-        self.assertIsNone(denied.project_id)
-        self.assertNotIn(denied.resource_id, {"document-alpha", "document-beta-private"})
 
 
 

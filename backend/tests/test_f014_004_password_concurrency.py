@@ -11,8 +11,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, AuthSession, User
-from ruvie.services.audit import AuditEventWriter
+from ruvie.models import AuthSession, User
 from ruvie.services import auth as auth_module
 from ruvie.services.auth import AuthService, PasswordChangeError, hash_password, verify_password
 from ruvie.contracts.auth import ChangePasswordRequest
@@ -116,10 +115,6 @@ class PasswordChangeConcurrencyTests(unittest.TestCase):
             self.assertEqual(rows[0].token_hash, hashlib.sha256(
                 self.first.token.encode()
             ).hexdigest())
-            events = list(db.scalars(select(AuditEvent).where(
-                AuditEvent.action == "account.password_change", AuditEvent.resource_id == "alpha",
-            )))
-            self.assertEqual(len(events), 1)
 
     def test_same_session_requests_serialize_and_old_password_loses_after_first_commit(self):
         first_hash_started = threading.Event()
@@ -160,7 +155,6 @@ class PasswordChangeConcurrencyTests(unittest.TestCase):
         with self.factory() as db:
             self.assertTrue(verify_password(FIRST_PASSWORD, db.get(User, "alpha").password_hash))
             self.assertEqual(db.query(AuthSession).filter_by(user_id="alpha").count(), 1)
-            self.assertEqual(db.query(AuditEvent).filter_by(action="account.password_change").count(), 1)
 
     def test_login_before_change_is_revoked_and_login_after_change_rejects_old_password(self):
         with self.factory() as db:
@@ -311,8 +305,6 @@ class PasswordChangeConcurrencyTests(unittest.TestCase):
         with self.factory() as db:
             self.assertTrue(verify_password(RESET_PASSWORD, db.get(User, "alpha").password_hash))
             self.assertEqual(db.query(AuthSession).filter_by(user_id="alpha").count(), 0)
-            self.assertEqual(db.query(AuditEvent).filter_by(action="account.password_change").count(), 1)
-            self.assertEqual(db.query(AuditEvent).filter_by(action="account.update").count(), 1)
 
     def test_admin_reset_winning_first_makes_waiting_change_reject_revoked_session(self):
         from ruvie.services.accounts import AdminAccountService
@@ -368,8 +360,6 @@ class PasswordChangeConcurrencyTests(unittest.TestCase):
         with self.factory() as db:
             self.assertTrue(verify_password(RESET_PASSWORD, db.get(User, "alpha").password_hash))
             self.assertEqual(db.query(AuthSession).filter_by(user_id="alpha").count(), 0)
-            self.assertEqual(db.query(AuditEvent).filter_by(action="account.password_change").count(), 0)
-            self.assertEqual(db.query(AuditEvent).filter_by(action="account.update").count(), 1)
 
     def test_revoked_session_while_waiting_for_user_lock_is_rechecked(self):
         lock_acquired = threading.Event()
@@ -409,7 +399,6 @@ class PasswordChangeConcurrencyTests(unittest.TestCase):
             self.assertEqual(change_future.result(timeout=10), "authentication_required")
         with self.factory() as db:
             self.assertTrue(verify_password(OLD_PASSWORD, db.get(User, "alpha").password_hash))
-            self.assertEqual(db.query(AuditEvent).count(), 0)
 
     def test_expired_session_while_waiting_for_user_lock_is_rechecked(self):
         lock_acquired = threading.Event()
@@ -449,17 +438,14 @@ class PasswordChangeConcurrencyTests(unittest.TestCase):
             self.assertEqual(change_future.result(timeout=10), "authentication_required")
         with self.factory() as db:
             self.assertTrue(verify_password(OLD_PASSWORD, db.get(User, "alpha").password_hash))
-            self.assertEqual(db.query(AuditEvent).count(), 0)
 
-    def test_audit_and_commit_failures_roll_back_all_changes_on_postgres(self):
-        original_append = AuditEventWriter.append
-
-        def append_then_fail(*args, **kwargs):
-            original_append(*args, **kwargs)
-            raise RuntimeError("secret audit marker")
+    def test_flushed_and_commit_failures_roll_back_all_changes_on_postgres(self):
+        def fail_after_flush(db):
+            db.flush()
+            raise RuntimeError("secret flushed commit marker")
 
         for failure, patcher in (
-            ("audit", patch.object(AuditEventWriter, "append", side_effect=append_then_fail)),
+            ("flushed_commit", patch.object(Session, "commit", autospec=True, side_effect=fail_after_flush)),
             ("commit", patch.object(Session, "commit", side_effect=RuntimeError("secret commit marker"))),
         ):
             with self.subTest(failure=failure):
@@ -472,7 +458,6 @@ class PasswordChangeConcurrencyTests(unittest.TestCase):
                 with self.factory() as db:
                     self.assertTrue(verify_password(OLD_PASSWORD, db.get(User, "alpha").password_hash))
                     self.assertEqual(db.query(AuthSession).filter_by(user_id="alpha").count(), 2)
-                    self.assertEqual(db.query(AuditEvent).count(), 0)
 
     def test_presence_on_other_session_cannot_restore_it_after_change(self):
         with self.factory() as db:

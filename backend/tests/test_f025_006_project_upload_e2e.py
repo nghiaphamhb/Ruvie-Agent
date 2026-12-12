@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 import uvicorn
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, Document, IngestionJob, Project, User
+from ruvie.models import Document, IngestionJob, Project, User
 
 # Each uploaded file carries one marker; the provider prompt shows which documents a chat used.
 MARKERS = ("F025_MARKER_TREE", "F025_MARKER_ALL", "F025_MARKER_PAGE")
@@ -117,10 +117,6 @@ class ProjectUploadEndToEndTests(unittest.TestCase):
             # Archived by the browser while its upload was being sent: refused, nothing stored.
             self.assertIsNotNone(db.get(Project, "project-alpha").archived_at)
             self.assertIsNone(db.scalar(select(Document.id).where(Document.project_id == "project-alpha")))
-            audits = list(db.scalars(select(AuditEvent).where(AuditEvent.action == "document.upload")))
-            self.assertEqual(len(audits), 3)
-            self.assertTrue(all((a.actor_user_id, a.outcome, a.project_id) == ("alpha", "allow", PROJECT_A)
-                                for a in audits))
 
         # Retrieval scope, seen by the provider: the project chat used the project documents;
         # the general chat used none of them.

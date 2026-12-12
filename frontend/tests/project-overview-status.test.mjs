@@ -1,5 +1,3 @@
-// Project overview: counts carry a hint, status dots and a failed alert; latest documents is a
-// table with column headers, coloured statuses and a safe error code for failed rows.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';

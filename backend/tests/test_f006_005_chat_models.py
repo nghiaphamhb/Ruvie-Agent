@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 import test_f004_005_chat as fixtures
 from ruvie.config import LlmProviderSettings
-from ruvie.models import UserLlmSettings, OrganizationLlmSettings, AuditEvent
+from ruvie.models import UserLlmSettings, OrganizationLlmSettings
 from ruvie.services.ai.secrets import LlmSecretStore
 from cryptography.fernet import Fernet
 from ruvie.api.chat import router
@@ -102,8 +102,6 @@ class ChatModelTests(unittest.TestCase):
                 self.assertEqual(self.chat(**body).status_code, 422)
         self.assertEqual(self.embedder.queries, [])
         self.assertEqual(self.calls, [])
-        with self.factory() as db:
-            self.assertEqual(list(db.scalars(select(AuditEvent))), [])
 
     def test_organization_default_is_used_without_writing_preferences(self):
         self.chat()

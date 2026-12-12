@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
-/** Render the admin system settings pieces once and share them across assertions. */
 async function withServer(run) {
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),

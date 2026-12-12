@@ -36,7 +36,7 @@ class EmbeddingPostgresTests(unittest.TestCase):
             db.get(models.User,'beta').system_role='admin'
             db.commit()
 
-    def test_concurrent_apply_has_one_winner_and_atomic_audit(self):
+    def test_concurrent_apply_has_one_winner(self):
         barrier=Barrier(2)
         def probe(_adapter,_query):
             barrier.wait(timeout=10)
@@ -55,11 +55,9 @@ class EmbeddingPostgresTests(unittest.TestCase):
         self.assertCountEqual(results,[2,'conflict'])
         with self.factory() as db:
             self.assertEqual(db.get(models.OrganizationEmbeddingSettings,1).version,2)
-            self.assertEqual(len(list(db.scalars(select(models.AuditEvent).where(
-                models.AuditEvent.action=='embedding.organization_settings.update')))),1)
 
     def test_upgrade_downgrade_preserves_reply_and_documents(self):
-        from test_f002_005_audit_events import seed_ready_chunks
+        from document_fixtures import seed_ready_chunks
 
         self.fixture._login('alpha@example.test')
         with self.factory() as db:

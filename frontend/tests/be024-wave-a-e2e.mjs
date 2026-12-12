@@ -61,7 +61,6 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const project = { code: 'wave-a', name: 'Dự án nghiệm thu', description: 'Dự án thử của BE024.' };
 let browser;
 const errors = [];
-// Bodies of project/document responses received by the member; none may contain an email.
 const memberBodies = [];
 let checks = 0;
 try {
@@ -100,7 +99,6 @@ try {
   const adminRow = (page) =>
     page.locator('tbody tr', { has: page.getByText(project.code, { exact: true }) });
 
-  // 1. Admin creates the project through the form dialog.
   const admin = await login('alpha@example.test');
   await admin.goto(`${origin}/?view=admin-projects`);
   await admin.locator('#admin-projects-caption').waitFor({ state: 'attached' });
@@ -123,7 +121,6 @@ try {
   await adminRow(admin).waitFor();
   checks++;
 
-  // 2. Admin opens the project page and adds Beta; the admin member table shows emails.
   await adminRow(admin).getByRole('button', { name: project.name, exact: true }).click();
   await admin.locator('#project-heading', { hasText: project.name }).waitFor();
   await admin.getByRole('tab', { name: t['projectPage.tabs.members'], exact: true }).click();
@@ -153,7 +150,6 @@ try {
   await admin.locator('.members .user-email', { hasText: 'beta@example.test' }).waitFor();
   checks++;
 
-  // 3. Beta sees the new project and the seeded project document in the library tree.
   const member = await login('beta@example.test', { capture: true });
   await member.goto(`${origin}/?view=documents`);
   const library = member.locator('section[aria-labelledby="documents-heading"]');
@@ -172,7 +168,6 @@ try {
   await library.locator('.empty').waitFor();
   checks++;
 
-  // 4. Beta's project page has four tabs (My conversations since FE024-008) and shows display names, never emails.
   await member.goto(`${origin}/?view=project&project=${projectId}`);
   await member.locator('#project-heading', { hasText: project.name }).waitFor();
   // The hidden Projects list also renders the description on its card (F026): scope to the page.
@@ -193,7 +188,6 @@ try {
   assert.equal(await member.locator('nav.library-tree').count(), 0, 'library is locked');
   checks++;
 
-  // 5. Admin archives the project; Beta loses it from the tree and the project page.
   await admin.goto(`${origin}/?view=admin-projects`);
   await adminRow(admin)
     .getByRole('button', {
@@ -227,7 +221,6 @@ try {
   await member.waitForURL((url) => url.searchParams.get('view') === 'projects');
   checks++;
 
-  // 6. Purge stays disabled until the exact code is typed, then removes the row.
   await adminRow(admin)
     .getByRole('button', {
       name: t['adminProjects.actions.purgeNamed'].replace('{{name}}', project.name),
@@ -254,7 +247,6 @@ try {
   await adminRow(admin).waitFor({ state: 'detached' });
   checks++;
 
-  // No project or document response sent to the member contains an email address.
   assert.ok(memberBodies.length >= 5, `captured ${memberBodies.length} member responses`);
   for (const { path: source, body } of memberBodies)
     assert.ok(!body.includes('@example.test'), `${source} exposes an email`);

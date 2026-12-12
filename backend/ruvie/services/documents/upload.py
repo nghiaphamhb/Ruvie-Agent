@@ -14,7 +14,6 @@ from ruvie.adapters.blob_storage import BlobStore
 from ruvie.config import EmbeddingProfile
 from ruvie.models import MAX_DOCUMENT_BYTES, Document, IngestionJob, Project
 from ruvie.services.accounts import AdminAccountService
-from ruvie.services.audit import AuditEventWriter
 from ruvie.services.documents.library_view import (
     CompanyDocumentView,
     company_document_view,
@@ -230,7 +229,7 @@ class DocumentUploadService:
 
     def _persist(self, actor_user_id: str, request_id: str, target: UploadTarget, document_id: str,
                  title: str, filename: str, content: bytes, mime_type: str, blob_uri: str) -> None:
-        """Add the document, its ingestion job and the audit event."""
+        """Add the document and its ingestion job."""
         self.session.add(Document(
             id=document_id,
             scope=target.scope,
@@ -247,16 +246,6 @@ class DocumentUploadService:
         ))
         self.session.flush()
         self.session.add(IngestionJob(id=str(uuid4()), document_id=document_id))
-        AuditEventWriter.append(
-            self.session,
-            actor_user_id,
-            action="document.upload",
-            resource_type="document",
-            resource_id=document_id,
-            project_id=target.project_id,
-            outcome="allow",
-            reason="document_created",
-        )
 
     def _receipt_for(self, actor_user_id: str, request_id: str) -> CompanyDocumentView | None:
         """Load the document this actor created with this request ID, if any."""

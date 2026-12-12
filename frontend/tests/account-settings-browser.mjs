@@ -126,7 +126,6 @@ try {
   );
   checks++;
 
-  // Hover previews one navigation highlight without selecting or remounting a panel.
   const appearanceTab = page.locator('#settings-tab-appearance');
   const accountTab = page.locator('#settings-tab-account');
   const tabPaint = () =>
@@ -309,7 +308,6 @@ try {
   await page.locator('#settings-tab-appearance').press('Home');
   await page.locator('#settings-tab-account').press('End');
   assert.equal(await page.locator('#settings-tab-account').getAttribute('aria-selected'), 'true');
-  // Verify the desktop settings surface with the user-controlled collapsed sidebar.
   await page.locator('.sidebar-collapse').click();
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.waitForFunction(() => {

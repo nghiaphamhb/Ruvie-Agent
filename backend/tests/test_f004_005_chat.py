@@ -18,7 +18,7 @@ from sqlalchemy.pool import StaticPool
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from ruvie.models import AuditEvent, Base, Membership, Project, User
+from ruvie.models import Base, Membership, Project, User
 from document_fixtures import add_chunk, add_job, make_document
 
 
@@ -174,9 +174,6 @@ class ChatTests(unittest.TestCase):
         self.assertIn("alpha-private-text", str(llm.messages))
         self.assertNotIn("beta-private-text", str(llm.messages))
         self.assertTrue(TrackedSession.last.closed)
-        with Session(self.engine) as session:
-            audits = list(session.scalars(select(AuditEvent)))
-        self.assertEqual([(audit.actor_user_id, audit.outcome) for audit in audits], [("alpha", "allow")])
 
     def test_http_streams_deltas_then_authorized_citation_then_completed(self) -> None:
         llm = CapturingLlm()
@@ -256,8 +253,6 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(injected.status_code, 404)
         self.assertEqual(injected.json(), {"detail": {"code": "project_not_found"}})
         self.assertEqual(blank.status_code, 422)
-        with Session(self.engine) as session:
-            self.assertEqual(list(session.scalars(select(AuditEvent))), [])
 
     def test_rejects_client_scope_and_provider_fields_before_provider_calls(self) -> None:
         embedder = FakeEmbedder()
@@ -286,8 +281,6 @@ class ChatTests(unittest.TestCase):
 
         self.assertEqual(embedder.queries, [])
         self.assertIsNone(llm.messages)
-        with Session(self.engine) as session:
-            self.assertEqual(list(session.scalars(select(AuditEvent))), [])
 
     def test_no_authorized_hits_still_streams_answer_without_citations(self) -> None:
         llm = CapturingLlm(["General answer"])
@@ -297,9 +290,6 @@ class ChatTests(unittest.TestCase):
         self.assertEqual([name for name, _ in parse_events(response)], ["delta", "completed"])
         self.assertNotIn("private-text", str(llm.messages))
         self.assertNotIn("citations", response.text)
-        with Session(self.engine) as session:
-            audit = session.scalar(select(AuditEvent))
-        self.assertEqual((audit.actor_user_id, audit.outcome), ("outsider", "deny"))
 
     def test_missing_provider_returns_safe_sse_error(self) -> None:
         with self._client(None, CapturingLlm()) as client:
@@ -317,8 +307,6 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()['detail']['code'], 'provider_unavailable')
         self.assertEqual(embedder.queries, [])
-        with Session(self.engine) as session:
-            self.assertEqual(list(session.scalars(select(AuditEvent))), [])
 
     def test_embedding_failure_returns_safe_error_before_retrieval(self) -> None:
         class FailingEmbedder:
@@ -331,8 +319,6 @@ class ChatTests(unittest.TestCase):
         self.assertEqual([name for name, _ in parse_events(response)], ["error"])
         self.assertEqual(parse_events(response)[0][1]["code"], "embedding_unavailable")
         self.assertNotIn("secret embedding url", response.text)
-        with Session(self.engine) as session:
-            self.assertEqual(list(session.scalars(select(AuditEvent))), [])
 
     def test_llm_failure_after_delta_ends_with_safe_error(self) -> None:
         llm = CapturingLlm(["Partial"], httpx.ConnectError("secret upstream url"))

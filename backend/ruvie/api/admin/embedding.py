@@ -100,5 +100,5 @@ def verify(body: EmbeddingConnectionRequest, actor=Depends(require_admin_write_a
 
 @router.put('', response_model=EmbeddingConnectionResponse)
 def apply(body: EmbeddingConnectionRequest, actor=Depends(require_admin_write_access),service=Depends(get_service)):
-    """PUT re-probes then atomically saves the versioned connection and audit."""
+    """PUT re-probes then atomically saves the versioned connection."""
     return service.apply_organization(actor,body)

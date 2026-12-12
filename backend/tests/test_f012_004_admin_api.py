@@ -22,8 +22,8 @@ sys.path.insert(0, str(ROOT / "backend"))
 from ruvie.api import security
 from ruvie.api.auth import router as auth_router
 from ruvie.contracts import auth
-from ruvie.models import AuditEvent, AuthSession, Base, Membership, User
-from ruvie.services.audit import AuditEventWriter
+from ruvie.models import AuthSession, Base, Membership, User
+from sqlalchemy.orm import Session
 from ruvie.services.auth import hash_password
 
 ORIGIN = "https://accounts.example.test"
@@ -363,7 +363,6 @@ class AdminApiTests(ContractHelpers, unittest.TestCase):
     def assert_no_new_account(self):
         with self.factory() as db:
             self.assertEqual(db.query(User).count(), 2)
-            self.assertEqual(db.query(AuditEvent).count(), 0)
 
     def test_admin_creates_both_roles_without_replacing_own_session(self):
         for role in ("user", "admin"):
@@ -384,7 +383,6 @@ class AdminApiTests(ContractHelpers, unittest.TestCase):
         self.assertEqual(self.client.get("/auth/session").json(), self.identity)
         with self.factory() as db:
             self.assertEqual(db.query(AuthSession).count(), 1)
-            self.assertEqual(db.query(AuditEvent).count(), 2)
             self.assertEqual(db.query(Membership).count(), 0)
 
     def test_anonymous_requests_are_denied_without_account_metadata(self):
@@ -502,7 +500,6 @@ class AdminApiTests(ContractHelpers, unittest.TestCase):
                 existing = db.get(User, created.json()["user"]["id"])
                 self.assertEqual((existing.password_hash, existing.system_role, existing.display_name), before)
                 self.assertEqual(existing.is_active, active)
-                self.assertEqual(db.query(AuditEvent).count(), 1)
 
     def test_internal_creation_and_lookup_failures_return_only_safe_codes(self):
         import ruvie.services.accounts as admin_service
@@ -571,14 +568,13 @@ class AdminApiPostgresTests(unittest.TestCase):
         with self.factory() as db:
             self.assertEqual(db.query(AuthSession).count(), 1)
 
-    def test_audit_failure_returns_safe_500_and_rolls_back_real_database(self):
-        append = AuditEventWriter.append
+    def test_flushed_commit_failure_returns_safe_500_and_rolls_back_real_database(self):
 
-        def failed_audit(*args, **kwargs):
-            append(*args, **kwargs)
+        def failed_commit(db):
+            db.flush()
             raise SQLAlchemyError(PASSWORD)
 
-        with patch.object(AuditEventWriter, "append", side_effect=failed_audit):
+        with patch.object(Session, "commit", autospec=True, side_effect=failed_commit):
             response = self.client.post("/admin/users", headers=self.headers, json={
                 "display_name": "Failure", "email": "failure@example.test", "password": PASSWORD,
             })
@@ -590,7 +586,6 @@ class AdminApiPostgresTests(unittest.TestCase):
         self.assertEqual(self.client.cookies["ruvie_session"], self.token)
         with self.factory() as db:
             self.assertEqual(db.query(User).count(), 2)
-            self.assertEqual(db.query(AuditEvent).count(), 0)
             self.assertEqual(db.query(AuthSession).count(), 1)
 
 

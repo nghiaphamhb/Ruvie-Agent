@@ -14,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 from ruvie.api.admin.users import router
 from ruvie.api.auth import router as auth_router
 from ruvie.contracts.admin import UpdateAccountRequest
-from ruvie.models import AuditEvent, Base, User
+from ruvie.models import Base, User
 from ruvie.services.accounts import AdminAccountService, AdminRequired
 from ruvie.services.auth import hash_password
 import test_f005_007_e2e as fixtures
@@ -63,17 +63,11 @@ class AdminRoleApiTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(Exception):
                 UpdateAccountRequest.model_validate(body)
 
-    def test_patch_changes_role_and_audits_atomically(self):
+    def test_patch_changes_role_atomically(self):
         response = self.client.patch("/admin/users/target", headers=self.headers,
                                      json={"system_role": "admin"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["user"]["system_role"], "admin")
-        with self.factory() as db:
-            event = db.scalar(select(AuditEvent).where(
-                AuditEvent.action == "account.update", AuditEvent.resource_id == "target",
-            ))
-            self.assertIsNotNone(event)
-            self.assertEqual(event.reason, "updated_system_role")
 
     def test_last_active_admin_cannot_be_demoted_and_inactive_admin_does_not_count(self):
         response = self.client.patch("/admin/users/actor", headers=self.headers,

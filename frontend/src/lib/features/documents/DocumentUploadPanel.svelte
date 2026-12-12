@@ -12,9 +12,7 @@
   }: { documents: ReturnType<typeof createDocumentsState>; targets: LibraryRef[] } = $props();
   let fileInput: HTMLInputElement;
   let dragging = $state(false);
-  // While the request runs, every control that could change or close the draft is locked.
   const sending = $derived(documents.uploadPhase === 'sending');
-  // Ask for the library when every library is listed, or after the target was rejected.
   const chooseTarget = $derived(documents.library.type === 'all' || documents.draftTarget === null);
   const targetValue = $derived(targetKey(documents.draftTarget));
 
@@ -24,13 +22,11 @@
     return target.type === 'company' ? 'company' : `project:${target.project.id}`;
   }
 
-  /** Pass the chosen library to the owner; the empty option clears the target. */
   function chooseTargetValue(event: Event) {
     const value = (event.currentTarget as HTMLSelectElement).value;
     documents.setUploadTarget(targets.find((target) => targetKey(target) === value) ?? null);
   }
 
-  /** Pass the picker's files to the owner, then clear the input. */
   function chooseFile(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     documents.selectFiles(input.files ?? []);
@@ -38,7 +34,6 @@
     input.value = '';
   }
 
-  /** Allow a drop and show the drop highlight. */
   function dragOver(event: DragEvent) {
     event.preventDefault();
     dragging = true;
@@ -57,7 +52,6 @@
     documents.selectFiles(event.dataTransfer?.files ?? []);
   }
 
-  /** Send the draft; the owner checks it first and ignores a second submit while sending. */
   function submit(event: SubmitEvent) {
     event.preventDefault();
     void documents.submitUpload();
@@ -296,7 +290,6 @@
     font: inherit;
     font-size: 14px;
   }
-  /* Corner radius rule: inputs 4px, buttons 8px. */
   input[type='text'] {
     width: 100%;
     border-radius: 4px;

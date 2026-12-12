@@ -13,7 +13,6 @@ from ruvie.contracts.admin import (
     SetAccountActivityRequest,
 )
 from ruvie.models import AuthSession, User
-from ruvie.services.audit import AuditEventWriter
 from ruvie.services.auth import hash_password, PRESENCE_SECONDS
 
 
@@ -87,18 +86,9 @@ class AdminAccountService:
                     raise LastActiveAdmin()
             if not body.is_active and actor.id == user.id:
                 raise SelfDeactivationForbidden()
-            changed = user.is_active != body.is_active
             user.is_active = body.is_active
             if not body.is_active:
                 self.session.execute(AuthSession.__table__.delete().where(AuthSession.user_id == user.id))
-            if changed:
-                self.session.flush()
-                AuditEventWriter.append(
-                    self.session, actor.id,
-                    action="account.activate" if body.is_active else "account.deactivate",
-                    resource_type="user", resource_id=user.id, outcome="allow",
-                    reason="reactivated" if body.is_active else "deactivated_and_sessions_revoked",
-                )
             summary = AdminAccountSummary.model_validate(user)
             self.session.commit()
             return summary
@@ -120,10 +110,10 @@ class AdminAccountService:
         return actor
 
     def create_account(self, actor_user_id: str, command: CreateAccountRequest) -> CreatedAccount:
-        """Commit a new active user/admin plus audit; never establish a recipient session or grants."""
+        """Commit a new active user/admin; never establish a recipient session or grants."""
         try:
             # The lock prevents role/activity changes between authorization and commit.
-            actor = self.require_admin(actor_user_id, lock=True)
+            self.require_admin(actor_user_id, lock=True)
             # Revalidate because internal callers can mutate a previously validated model.
             body = CreateAccountRequest.model_validate(command.model_dump(warnings=False))
             existing = self.session.scalar(select(User.id).where(func.lower(User.email) == body.email))
@@ -135,10 +125,6 @@ class AdminAccountService:
             )
             self.session.add(user)
             self.session.flush()
-            AuditEventWriter.append(
-                self.session, actor.id, action="account.create", resource_type="user",
-                resource_id=user.id, outcome="allow", reason=f"created_as_{body.system_role}",
-            )
             # Snapshot only public fields before commit expires the ORM objects.
             summary = AdminAccountSummary.model_validate(user)
             self.session.commit()
@@ -173,13 +159,13 @@ class AdminAccountService:
 
     def update_account(self, actor_user_id: str, account_id: str,
                        command: UpdateAccountRequest) -> AdminAccountSummary:
-        """Update supplied account fields, revoke reset sessions, and audit atomically."""
+        """Update supplied account fields and revoke sessions on a password reset, atomically."""
         try:
             body = UpdateAccountRequest.model_validate(command.model_dump(exclude_unset=True))
             # Serialize account writes before actor/target row locks. Re-read the actor
             # after the lock so simultaneous demotions and deactivations cannot race.
             self._lock_account_updates()
-            actor = self.require_admin(actor_user_id, lock=True)
+            self.require_admin(actor_user_id, lock=True)
             if not body.model_fields_set:
                 raise ValueError("empty_update")
             user = self.session.scalar(select(User).where(User.id == account_id).with_for_update())
@@ -196,28 +182,18 @@ class AdminAccountService:
                 ))
                 if existing is not None:
                     raise EmailTaken()
-            changed_fields = []
             if body.display_name is not None and body.display_name != user.display_name:
                 user.display_name = body.display_name
-                changed_fields.append("display_name")
             if body.email is not None and body.email != user.email.lower():
                 user.email = body.email
-                changed_fields.append("email")
             if body.system_role is not None and body.system_role != user.system_role:
                 user.system_role = body.system_role
-                changed_fields.append("system_role")
             if body.password is not None:
                 user.password_hash = hash_password(body.password)
                 self.session.execute(
                     AuthSession.__table__.delete().where(AuthSession.user_id == user.id)
                 )
-                changed_fields.append("password")
-            if changed_fields:
-                self.session.flush()
-                AuditEventWriter.append(
-                    self.session, actor.id, action="account.update", resource_type="user",
-                    resource_id=user.id, outcome="allow", reason="updated_" + "_and_".join(changed_fields),
-                )
+            self.session.flush()
             summary = AdminAccountSummary.model_validate(user)
             self.session.commit()
             return summary

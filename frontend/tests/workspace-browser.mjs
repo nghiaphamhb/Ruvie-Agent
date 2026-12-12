@@ -237,7 +237,6 @@ try {
     'welcome shows the complete brand',
   );
   checks++;
-  // Draft changes must not recenter the empty-chat welcome or composer.
   for (const viewport of [{ width: 1366, height: 768 }]) {
     await page.setViewportSize(viewport);
     for (const reducedMotion of ['no-preference', 'reduce']) {

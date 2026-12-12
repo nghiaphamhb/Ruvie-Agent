@@ -55,7 +55,6 @@ class OrganizationLlmTests(unittest.TestCase):
         self.assertNotIn('test-provider-secret', result.model_dump_json())
         row = self.db.get(models.OrganizationLlmSettings, 1)
         self.assertNotIn('test-provider-secret', row.api_key_ciphertext)
-        self.assertEqual(len(list(self.db.scalars(select(models.AuditEvent)))), 1)
         self.assertEqual(self.service.resolve_chat_adapter('user').provider.api_key, 'test-provider-secret')
 
     def test_non_admin_cannot_probe_or_apply(self):
@@ -72,7 +71,6 @@ class OrganizationLlmTests(unittest.TestCase):
                                                           key_action='clear', expected_version=0)
         self.assertEqual(len(self.service.verify_organization('admin', draft).models), 3)
         self.assertEqual(self.db.get(models.OrganizationLlmSettings, 1).version, 0)
-        self.assertEqual(list(self.db.scalars(select(models.AuditEvent))), [])
         with patch('ruvie.adapters.llm.OpenAICompatibleLlmAdapter.list_models', return_value=[{'id':'c','name':'C'}]):
             with self.assertRaises(ValueError):
                 self.apply()
@@ -114,13 +112,12 @@ class OrganizationLlmTests(unittest.TestCase):
             self.assertIsNone(result.selected_model_id)
             self.assertTrue(result.selection_required)
 
-    def test_database_failure_preserves_config_and_audit(self):
+    def test_database_failure_preserves_config(self):
         self.apply()
         with patch.object(self.db, 'commit', side_effect=SQLAlchemyError('private-db-message')):
             with self.assertRaisesRegex(RuntimeError, 'llm_settings_unavailable'):
                 self.apply(expected_version=1, key_action='clear', api_key=None)
         self.assertEqual(self.db.get(models.OrganizationLlmSettings, 1).version, 1)
-        self.assertEqual(len(list(self.db.scalars(select(models.AuditEvent)))), 1)
 
     def test_draft_rejects_key_action_mismatch_duplicates_and_boolean_version(self):
         from pydantic import ValidationError
