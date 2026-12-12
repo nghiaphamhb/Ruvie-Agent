@@ -1,5 +1,7 @@
 <script lang="ts">
   import { i18n } from '../../../i18n/index.ts';
+  import Icon from '../../../shared/Icon.svelte';
+  import { documentContentUrl } from '../documents-api.ts';
   import { citationPages, type Citation } from './citation.ts';
   let { citation, text }: { citation: Citation; text?: string } = $props();
   const pages = $derived(citationPages(citation));
@@ -7,6 +9,17 @@
 
 <p class="source-name">{citation.title}</p>
 {#if pages !== null}<p class="source-pages">{$i18n.t('citations.page')} {pages}</p>{/if}
+<p class="source-links">
+  <a
+    href={documentContentUrl(citation.document_id, { page: citation.page_start })}
+    target="_blank"
+    rel="noopener noreferrer"
+    ><Icon name="external-link" size={16} />{$i18n.t('citations.openDocument')}</a
+  >
+  <a href={documentContentUrl(citation.document_id, { download: true })} download
+    ><Icon name="download" size={16} />{$i18n.t('documents.actions.downloadShort')}</a
+  >
+</p>
 {#if text !== undefined}<p class="excerpt">{text}</p>{/if}
 <details>
   <summary>{$i18n.t('citations.details')}</summary>
@@ -44,6 +57,18 @@
   }
   .source-pages {
     color: var(--muted);
+  }
+  .source-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .source-links a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    color: var(--accent);
   }
   .excerpt {
     white-space: pre-wrap;

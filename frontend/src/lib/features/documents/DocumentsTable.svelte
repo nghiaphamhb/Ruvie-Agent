@@ -2,7 +2,12 @@
   import type { Snippet } from 'svelte';
   import { i18n } from '../../i18n/index.ts';
   import Icon from '../../shared/Icon.svelte';
-  import type { CompanyDocument, LibraryDocument } from './documents-api.ts';
+  import {
+    documentContentUrl,
+    isBrowserViewable,
+    type DocumentSummary,
+    type LibraryDocument,
+  } from './documents-api.ts';
 
   let {
     items,
@@ -20,6 +25,7 @@
     statusHeader,
     keepHeader = false,
     compact = false,
+    ondelete,
   }: {
     /**
      * A short preview inside another page (the project overview): no count footer and
@@ -47,13 +53,19 @@
      * changed. The view sets it while a header filter is active.
      */
     keepHeader?: boolean;
+    /** Offer a delete button on every row; the caller passes it only to administrators. */
+    ondelete?: (document: LibraryDocument) => void;
   } = $props();
 
   const showTable = $derived(items.length > 0 || (keepHeader && loaded && !error));
   const showEmpty = $derived(!items.length && loaded && !loading && !error);
 
-  // Column widths in percent: Title (with its format badge), (Library), Status, Added, Uploader.
-  const widths = $derived(showLibrary ? [36, 20, 16, 14, 14] : [46, 20, 17, 17]);
+  // Column widths in percent: Title (with its format badge), (Library), Status, Added, Uploader, Actions.
+  // The Actions column holds one button, or two with delete.
+  const widths = $derived.by(() => {
+    if (!ondelete) return showLibrary ? [34, 18, 16, 12, 12, 8] : [42, 20, 15, 15, 8];
+    return showLibrary ? [31, 17, 15, 12, 12, 13] : [39, 19, 15, 14, 13];
+  });
 
   const dateFormatter = $derived(
     new Intl.DateTimeFormat($i18n.locale, {
@@ -69,10 +81,20 @@
     }),
   );
 
-  function format(document: CompanyDocument): string {
-    if (document.mime_type === 'application/pdf') return 'PDF';
-    if (document.mime_type === 'text/plain') return 'TXT';
-    return document.mime_type;
+  const formats: Record<string, string> = {
+    'application/pdf': 'PDF',
+    'text/plain': 'TXT',
+    'text/csv': 'CSV',
+    'text/markdown': 'MD',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'DOCX',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'XLSX',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'PPTX',
+  };
+
+  function format(document: DocumentSummary): string {
+    return Object.hasOwn(formats, document.mime_type)
+      ? formats[document.mime_type]
+      : document.mime_type;
   }
 
   /** Return the server error code only when it is a short machine code safe to show. */
@@ -123,6 +145,9 @@
                 >
                 <th scope="col">{$i18n.t('documents.columns.uploadedAt')}</th>
                 <th scope="col">{$i18n.t('documents.columns.uploader')}</th>
+                <th scope="col"
+                  ><span class="sr-only">{$i18n.t('documents.columns.actions')}</span></th
+                >
               </tr></thead
             >
             <tbody>
@@ -130,10 +155,26 @@
                 <tr>
                   <td>
                     <span class="title"
-                      ><Icon name="documents" size={18} /><span
-                        class="title-text"
-                        title={document.title}>{document.title}</span
-                      ><span class="format">{format(document)}</span></span
+                      ><Icon
+                        name="documents"
+                        size={18}
+                      />{#if isBrowserViewable(document.mime_type)}<a
+                          class="title-text"
+                          href={documentContentUrl(document.document_id)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={document.title}
+                          aria-label={$i18n.t('documents.actions.open', { title: document.title })}
+                          >{document.title}</a
+                        >{:else}<a
+                          class="title-text"
+                          href={documentContentUrl(document.document_id, { download: true })}
+                          download
+                          title={document.title}
+                          aria-label={$i18n.t('documents.actions.download', {
+                            title: document.title,
+                          })}>{document.title}</a
+                        >{/if}<span class="format">{format(document)}</span></span
                     >
                   </td>
                   {#if showLibrary}
@@ -174,6 +215,25 @@
                       {document.uploader.display_name}
                     {:else}
                       <span class="missing">{$i18n.t('documents.uploaderUnavailable')}</span>
+                    {/if}
+                  </td>
+                  <td class="actions">
+                    <a
+                      class="icon-action"
+                      href={documentContentUrl(document.document_id, { download: true })}
+                      download
+                      title={$i18n.t('documents.actions.downloadShort')}
+                      aria-label={$i18n.t('documents.actions.download', { title: document.title })}
+                      ><Icon name="download" size={18} /></a
+                    >
+                    {#if ondelete}
+                      <button
+                        type="button"
+                        class="icon-action delete"
+                        title={$i18n.t('documents.actions.deleteShort')}
+                        aria-label={$i18n.t('documents.actions.delete', { title: document.title })}
+                        onclick={() => ondelete(document)}><Icon name="trash" size={18} /></button
+                      >
                     {/if}
                   </td>
                 </tr>
@@ -308,6 +368,42 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    color: inherit;
+    text-decoration: none;
+  }
+  .title-text:hover,
+  .title-text:focus-visible {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  td.actions {
+    padding-block: 0.25rem;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .icon-action {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    color: var(--muted);
+  }
+  .icon-action:hover,
+  .icon-action:focus-visible {
+    background: var(--surface);
+    color: var(--ink);
+  }
+  button.icon-action {
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+  .icon-action.delete:hover,
+  .icon-action.delete:focus-visible {
+    background: var(--surface);
+    color: var(--error);
   }
   .format {
     flex: none;

@@ -6,7 +6,7 @@ import { loadState } from './state-loader.mjs';
 const mod = await loadState('../src/lib/features/documents/documents-state.svelte.ts');
 
 test('company document limits match the upload and title contracts', () => {
-  assert.equal(mod.MAX_COMPANY_DOCUMENT_BYTES, 26_214_400);
+  assert.equal(mod.MAX_DOCUMENT_BYTES, 104_857_600);
   assert.equal(mod.MAX_COMPANY_DOCUMENT_TITLE_LENGTH, 500);
 });
 
@@ -28,16 +28,16 @@ for (const [filename, type, size, expected] of [
   ['x.TXT', '', 1, null],
   ['x.txt', 'text/plain; charset=utf-8', 1, null],
   ['X.PDF', 'APPLICATION/PDF', 1, null],
-  ['x.docx', '', 1, 'file_type_unsupported'],
+  ['x.docm', '', 1, 'file_type_unsupported'],
   ['x', '', 1, 'file_type_unsupported'],
   ['x.constructor', '', 1, 'file_type_unsupported'],
   ['x.pdf', 'text/plain', 1, 'file_type_unsupported'],
   ['x.txt', 'application/pdf', 1, 'file_type_unsupported'],
   ['x.pdf', 'application/pdf', 0, 'file_empty'],
   ['x.txt', 'text/plain', 0, 'file_empty'],
-  ['x.pdf', 'application/pdf', 26_214_400, null],
-  ['x.pdf', 'application/pdf', 26_214_401, 'file_too_large'],
-  ['x.docx', '', 0, 'file_type_unsupported'],
+  ['x.pdf', 'application/pdf', 104_857_600, null],
+  ['x.pdf', 'application/pdf', 104_857_601, 'file_too_large'],
+  ['x.docm', '', 0, 'file_type_unsupported'],
 ]) {
   test(`validateUploadFile(${filename}, ${JSON.stringify(type)}, ${size} bytes) returns ${expected}`, () => {
     const file = new File(['x'], filename, { type });
@@ -135,7 +135,7 @@ test('selecting no files leaves both an empty and a populated draft unchanged', 
   state.selectFiles([file]);
   state.setTitle('a'.repeat(501));
   state.validateDraft();
-  state.selectFiles([new File(['unsupported'], 'x.docx')]);
+  state.selectFiles([new File(['unsupported'], 'x.docm')]);
   const before = draftFields(state);
   assert.equal(before.fileError, 'file_type_unsupported');
   assert.equal(before.titleError, 'title_too_long');
@@ -154,12 +154,12 @@ for (const [description, rejectedFiles, expected] of [
     'file_multiple',
   ],
   ['an empty file', () => [new File([], 'x.txt', { type: 'text/plain' })], 'file_empty'],
-  ['an unsupported file', () => [new File(['x'], 'x.docx')], 'file_type_unsupported'],
+  ['an unsupported file', () => [new File(['x'], 'x.docm')], 'file_type_unsupported'],
   [
     'an oversized file',
     () => {
       const file = new File(['x'], 'x.pdf', { type: 'application/pdf' });
-      Object.defineProperty(file, 'size', { value: 26_214_401 });
+      Object.defineProperty(file, 'size', { value: 104_857_601 });
       return [file];
     },
     'file_too_large',
@@ -179,7 +179,7 @@ for (const [description, rejectedFiles, expected] of [
 
 test('selecting a valid file clears a previous file error', (t) => {
   const state = createDraftState(t);
-  state.selectFiles([new File(['x'], 'x.docx')]);
+  state.selectFiles([new File(['x'], 'x.docm')]);
   assert.equal(state.fileError, 'file_type_unsupported');
   const file = new File(['guide'], 'guide.pdf', { type: 'application/pdf' });
   state.selectFiles([file]);
@@ -225,7 +225,7 @@ test('removing a file clears its error and retains the title', (t) => {
   const state = createDraftState(t);
   state.selectFiles([new File(['guide'], 'guide.pdf', { type: 'application/pdf' })]);
   state.setTitle('My title');
-  state.selectFiles([new File(['x'], 'x.docx')]);
+  state.selectFiles([new File(['x'], 'x.docm')]);
   assert.equal(state.fileError, 'file_type_unsupported');
   state.removeFile();
   assert.equal(state.draftFile, null);
@@ -271,7 +271,7 @@ test('dispose clears all draft fields and prevents subsequent draft changes', (t
   state.selectFiles([file]);
   state.setTitle('a'.repeat(501));
   state.validateDraft();
-  state.selectFiles([new File(['x'], 'x.docx')]);
+  state.selectFiles([new File(['x'], 'x.docm')]);
   assert.equal(state.uploadOpen, true);
   assert.equal(state.draftFile, file);
   assert.equal(state.draftTitle, 'a'.repeat(501));

@@ -334,7 +334,7 @@ test('upload target components render selection scope and access controls', asyn
           props: { documents, projects: [PROJECT.project, ARCHIVED], canAdmin: true, ...overrides },
         }).body;
         assert.equal(html.includes(current.t('documents.addDocument')), visible);
-        assert.equal(/<dialog\b/.test(html), visible);
+        assert.equal(/<dialog\b[^>]*class="[^"]*\bdocument-upload-dialog\b/.test(html), visible);
       });
     }
 

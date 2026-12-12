@@ -160,7 +160,7 @@ test('documents table renders localized columns, metadata and list states', asyn
           assert.ok(index > previous, field);
           previous = index;
         }
-        assert.equal((output.match(/scope="col"/g) ?? []).length, 4);
+        assert.equal((output.match(/scope="col"/g) ?? []).length, 5);
         assert.ok(!output.includes(`>${current.t('documents.columns.format')}<`));
         assert.ok(output.includes(current.t('documents.uploaderUnavailable')));
         assert.ok(output.includes(current.t('upload.status.ready')));
@@ -279,7 +279,7 @@ test('documents table renders localized columns, metadata and list states', asyn
           for (const canAdmin of [true, false]) {
             const output = render(View, { props: { documents, canAdmin } }).body;
             assert.equal(addButtons(output).length, 0);
-            assert.doesNotMatch(output, /<dialog\b/);
+            assert.doesNotMatch(output, /<dialog\b[^>]*class="[^"]*\bdocument-upload-dialog\b/);
             assert.ok(!output.includes(current.t('documents.emptyAdminHint')));
             assert.equal(output.includes(current.t('documents.upload.accessCheck')), canAdmin);
             assert.ok(output.includes(current.t('documents.empty')));
@@ -342,7 +342,7 @@ test('documents table renders localized columns, metadata and list states', asyn
               assert.equal(addButtons(output).length, 0);
               assert.ok(!output.includes('Add document'));
               assert.ok(!output.includes('Thêm tài liệu'));
-              assert.doesNotMatch(output, /<dialog\b/);
+              assert.doesNotMatch(output, /<dialog\b[^>]*class="[^"]*\bdocument-upload-dialog\b/);
               assert.doesNotMatch(output, /<input\b[^>]*\btype="file"/);
               assert.ok(!output.includes(current.t('documents.emptyAdminHint')));
               assert.ok(output.includes(current.t('documents.scopeNote')));

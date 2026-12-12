@@ -1,17 +1,18 @@
 import {
   DocumentsApiError,
-  getCompanyDocumentProcessingStatus,
+  deleteDocument as deleteDocumentRequest,
+  getDocumentProcessingStatus,
   listLibraryDocuments,
   uploadDocument,
-  type CompanyDocument,
+  type DocumentSummary,
   type CompanyDocumentStatus,
   type LibraryDocument,
   type LibraryRef,
   type LibrarySelection,
 } from './documents-api.ts';
 
-/** Largest accepted upload: 25 MiB, counted in bytes. */
-export const MAX_COMPANY_DOCUMENT_BYTES = 26_214_400;
+/** Largest accepted upload: 100 MiB, counted in bytes. */
+export const MAX_DOCUMENT_BYTES = 104_857_600;
 
 /** Largest accepted title, counted in Unicode code points after trimming. */
 export const MAX_COMPANY_DOCUMENT_TITLE_LENGTH = 500;
@@ -39,6 +40,10 @@ export type UploadFormError =
 // library is where the document went, so the view can open that library to show it.
 export type UploadReceiptNotice = { title: string; hiddenByFilter: boolean; library: LibraryRef };
 export type StatusAnnouncement = { title: string; status: 'ready' | 'failed' };
+// gone: the document was already deleted by someone else; the list is updated either way.
+export type DeleteDocumentResult =
+  | { ok: true; gone: boolean }
+  | { ok: false; code: 'delete_failed' | 'session_check' | 'admin_required' };
 
 const POLL_INTERVAL_MS = 2000;
 /** Each document is followed for at most 5 minutes before the user must refresh it. */
@@ -58,11 +63,30 @@ function isTerminal(status: CompanyDocumentStatus): boolean {
 
 type KnownStatus = { status: CompanyDocumentStatus; error_code: string | null };
 
-function expectedMimeType(extension: string): string | null {
-  if (extension === 'pdf') return 'application/pdf';
-  if (extension === 'txt') return 'text/plain';
-  return null;
-}
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+
+// Browser MIME types each extension may arrive with. Windows often labels CSV as an
+// Excel type, and Markdown has no single registered type in every browser.
+const ALLOWED_MIME_TYPES: Record<string, readonly string[]> = {
+  pdf: ['application/pdf'],
+  txt: ['text/plain'],
+  csv: ['text/csv', 'application/vnd.ms-excel', 'text/plain'],
+  md: ['text/markdown', 'text/x-markdown', 'text/plain'],
+  markdown: ['text/markdown', 'text/x-markdown', 'text/plain'],
+  docx: [DOCX],
+  xlsx: [XLSX],
+  pptx: [PPTX],
+};
+
+/** Value of the file input's `accept` attribute: every allowed extension and type. */
+export const UPLOAD_ACCEPT = [
+  ...Object.keys(ALLOWED_MIME_TYPES).map((extension) => `.${extension}`),
+  ...Object.values(ALLOWED_MIME_TYPES)
+    .flat()
+    .filter((mime, index, all) => all.indexOf(mime) === index),
+].join(',');
 
 /**
  * Suggest a document title from a file name.
@@ -78,7 +102,8 @@ export function suggestDocumentTitle(filename: string): string {
 /**
  * Check a selected file before any upload request.
  *
- * The extension decides the type. A non-empty browser MIME type must agree with it;
+ * The extension decides the type. A non-empty browser MIME type must be one listed
+ * for it;
  * an empty MIME type is accepted because browsers may omit it. This check does not
  * prove the content is safe or valid UTF-8: the backend must verify the real bytes.
  *
@@ -88,11 +113,13 @@ export function suggestDocumentTitle(filename: string): string {
 export function validateUploadFile(file: File): UploadFileError | null {
   const dot = file.name.lastIndexOf('.');
   const extension = dot >= 0 ? file.name.slice(dot + 1).toLowerCase() : '';
-  const expected = expectedMimeType(extension);
+  const allowed = Object.hasOwn(ALLOWED_MIME_TYPES, extension)
+    ? ALLOWED_MIME_TYPES[extension]
+    : null;
   const mime = file.type.split(';')[0].trim().toLowerCase();
-  if (expected === null || (mime !== '' && mime !== expected)) return 'file_type_unsupported';
+  if (allowed === null || (mime !== '' && !allowed.includes(mime))) return 'file_type_unsupported';
   if (file.size === 0) return 'file_empty';
-  if (file.size > MAX_COMPANY_DOCUMENT_BYTES) return 'file_too_large';
+  if (file.size > MAX_DOCUMENT_BYTES) return 'file_too_large';
   return null;
 }
 
@@ -119,7 +146,9 @@ export function validateDocumentTitle(title: string): DocumentTitleError | null 
  *   ondocumentschanged: Called with the document's library when an upload is accepted and
  *     when a followed document (a receipt, or a listed pending/running row) finishes as ready
  *     or failed, so summaries such as the project overview can reload. Never called for rows
- *     that are already final when a list page loads them.
+ *     that are already final when a list page loads them. Also called after a deletion.
+ *   ondocumentdeleted: Called with the document's ID and library after this owner deleted
+ *     it (or found it already gone), so the caller can drop it from other owners.
  */
 export function createDocumentsState({
   csrfToken,
@@ -128,6 +157,7 @@ export function createDocumentsState({
   library = { type: 'all' },
   onprojectsstale = () => {},
   ondocumentschanged = () => {},
+  ondocumentdeleted = () => {},
 }: {
   csrfToken: string;
   onexpired: () => void;
@@ -135,6 +165,7 @@ export function createDocumentsState({
   library?: LibrarySelection;
   onprojectsstale?: () => void;
   ondocumentschanged?: (library: LibraryRef) => void;
+  ondocumentdeleted?: (documentId: string, library: LibraryRef) => void;
 }) {
   const state = $state({
     query: '',
@@ -185,6 +216,14 @@ export function createDocumentsState({
   // True while one status round runs, so rounds never overlap or duplicate requests.
   let pollRunning = false;
   const pollController = new AbortController();
+  let deleteController: AbortController | null = null;
+  // Deleted documents, dropped from list pages that were requested before the deletion.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Lookup cache, not rendered state.
+  const deletedIds = new Set<string>();
+
+  function withoutDeleted(items: LibraryDocument[]): LibraryDocument[] {
+    return items.filter((item) => !deletedIds.has(item.document_id));
+  }
 
   function isFiltered(): boolean {
     return state.query.trim() !== '' || state.status !== undefined;
@@ -345,7 +384,7 @@ export function createDocumentsState({
   /** Ask for one document's status; errors other than 401 keep the last known status. */
   async function pollDocument(id: string) {
     try {
-      const result = await getCompanyDocumentProcessingStatus(id, pollController.signal);
+      const result = await getDocumentProcessingStatus(id, pollController.signal);
       if (disposed) return;
       applyStatus(id, { status: result.status, error_code: result.error_code });
     } catch (error) {
@@ -398,7 +437,7 @@ export function createDocumentsState({
       );
       // Ignore superseded requests, even if the transport ignores abort.
       if (disposed || controller !== request) return;
-      state.items = withAcceptedDocuments(page.items).map(withKnownStatus);
+      state.items = withAcceptedDocuments(withoutDeleted(page.items)).map(withKnownStatus);
       state.nextCursor = page.next_cursor;
       trackActive(state.items);
       state.loaded = true;
@@ -435,7 +474,7 @@ export function createDocumentsState({
       if (disposed || controller !== request) return;
       // eslint-disable-next-line svelte/prefer-svelte-reactivity -- Temporary merge index, not reactive state.
       const documents = new Map(state.items.map((document) => [document.document_id, document]));
-      const pageItems = page.items.map(withKnownStatus);
+      const pageItems = withoutDeleted(page.items).map(withKnownStatus);
       for (const document of pageItems) {
         documents.set(document.document_id, document);
       }
@@ -680,7 +719,7 @@ export function createDocumentsState({
    * The document is in `library`, the target the request was sent to. It is added to
    * the list only when the listed library includes it.
    */
-  function acceptReceipt(receipt: CompanyDocument, library: LibraryRef) {
+  function acceptReceipt(receipt: DocumentSummary, library: LibraryRef) {
     const document: LibraryDocument = { ...receipt, library };
     acceptedDocuments.set(document.document_id, document);
     const hiddenByFilter = isFiltered() || !listsLibrary(library);
@@ -701,6 +740,77 @@ export function createDocumentsState({
     if (!isTerminal(document.status)) track(document.document_id);
     resetDraft();
     ondocumentschanged(library);
+  }
+
+  /**
+   * Drop one deleted document from the list and every local cache, without a request.
+   *
+   * Also used for a document deleted through another documents owner, so a cached
+   * receipt or a status poll cannot bring the row back.
+   */
+  function forgetDocument(id: string) {
+    if (disposed) return;
+    deletedIds.add(id);
+    acceptedDocuments.delete(id);
+    knownStatuses.delete(id);
+    tracked.delete(id);
+    timedOutIds.delete(id);
+    state.processingTimedOut = timedOutIds.size > 0;
+    state.items = state.items.filter((item) => item.document_id !== id);
+  }
+
+  /**
+   * Delete one document as an administrator, then reload the list.
+   *
+   * A 404 document_not_found means it is already gone, which is reported as success
+   * with `gone`. A 403 admin_required locks admin actions and calls `onadminrequired`;
+   * a 401 ends the session. Other failures leave the list unchanged.
+   *
+   * Args:
+   *   document: The listed row to delete; its library tells callers what changed.
+   *
+   * Returns:
+   *   The outcome for the confirm dialog, which shows the error or closes.
+   */
+  async function deleteDocument(document: LibraryDocument): Promise<DeleteDocumentResult> {
+    if (disposed || state.uploadLocked) return { ok: false, code: 'admin_required' };
+    const request = new AbortController();
+    deleteController = request;
+    let gone = false;
+    try {
+      await deleteDocumentRequest(document.document_id, csrfToken, request.signal);
+    } catch (error) {
+      if (disposed) return { ok: false, code: 'delete_failed' };
+      const status =
+        error instanceof DocumentsApiError && error.kind === 'http' ? error.status : undefined;
+      const code = error instanceof DocumentsApiError ? error.code : undefined;
+      if (status === 401) {
+        dispose();
+        onexpired();
+        return { ok: false, code: 'delete_failed' };
+      }
+      if (status === 403 && code === 'admin_required') {
+        state.uploadLocked = true;
+        discardUpload();
+        onadminrequired();
+        return { ok: false, code: 'admin_required' };
+      }
+      if (status === 403 && (code === 'csrf_invalid' || code === 'origin_not_allowed')) {
+        return { ok: false, code: 'session_check' };
+      }
+      if (status !== 404 || code !== 'document_not_found') {
+        return { ok: false, code: 'delete_failed' };
+      }
+      gone = true;
+    } finally {
+      if (deleteController === request) deleteController = null;
+    }
+    if (disposed) return { ok: true, gone };
+    forgetDocument(document.document_id);
+    ondocumentdeleted(document.document_id, document.library);
+    ondocumentschanged(document.library);
+    void reload();
+    return { ok: true, gone };
   }
 
   function dispose() {
@@ -727,6 +837,9 @@ export function createDocumentsState({
     clearTimeout(pollTimer);
     pollTimer = undefined;
     pollController.abort();
+    deleteController?.abort();
+    deleteController = null;
+    deletedIds.clear();
     knownStatuses.clear();
     tracked.clear();
     timedOutIds.clear();
@@ -753,6 +866,8 @@ export function createDocumentsState({
     submitUpload,
     refreshStatuses,
     dismissReceipt,
+    forgetDocument,
+    deleteDocument,
     dispose,
   });
 }

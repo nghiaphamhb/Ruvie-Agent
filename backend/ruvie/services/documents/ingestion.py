@@ -16,7 +16,9 @@ from sqlalchemy.orm import Session
 
 from ruvie.config import EmbeddingProfile
 from ruvie.models import Document, DocumentChunk, IngestionJob, IngestionJobState
+from ruvie.models.documents import DOCUMENT_MIME_TYPES
 from ruvie.adapters.blob_storage import BlobStore
+from ruvie.services.documents.formats import OFFICE_MIME_TYPES, extract_office_text
 
 # The chunk vector column and its index are fixed to this profile.
 PINNED_DIMENSION, PINNED_DISTANCE_METRIC = 1024, "cosine"
@@ -34,6 +36,8 @@ EMBED_BATCH_SIZE = 64  # Text chunks per embedding request, not ingestion jobs.
 RETRY_DELAYS = {1: timedelta(seconds=5), 2: timedelta(seconds=30)}
 STALE_AFTER = timedelta(minutes=5)
 HEARTBEAT_INTERVAL = 60.0
+# Longer documents fail as document_too_long before any embedding request.
+MAX_CHUNKS_PER_DOCUMENT = 5_000
 
 
 class _IngestionFailure(Exception):
@@ -44,20 +48,21 @@ class _IngestionFailure(Exception):
 
 class TextExtractor:
     def extract(self, content: bytes, mime_type: str) -> str:
-        """Convert UTF-8 text or PDF bytes into text; unsupported MIME types fail."""
+        """Convert UTF-8 text, PDF or Office bytes into text; unsupported MIME types fail."""
         return self.extract_with_pages(content, mime_type)[0]
 
     def extract_with_pages(self, content: bytes, mime_type: str) -> tuple[str, list[int] | None]:
-        """Convert the bytes into text and record where each PDF page starts.
+        """Convert the bytes into text and record where each PDF page or PPTX slide starts.
 
-        PDF pages are joined with one line break, so offsets match ``extract``.
+        Pages and slides are joined with one line break, so offsets match ``extract``.
 
         Returns:
-            The text, and for a PDF the character offset at which each page starts
-            (first page at index 0); ``None`` for plain text.
+            The text, and for a PDF or PPTX the character offset at which each page or
+            slide starts (first at index 0); ``None`` for text, DOCX and XLSX.
 
         Raises:
-            ValueError: The MIME type is not supported.
+            ValueError: The MIME type is not supported, or an Office package is unsafe
+                (``UnsupportedDocumentError``).
             UnicodeDecodeError: Text bytes are not UTF-8.
         """
         if mime_type.startswith("text/"):
@@ -71,6 +76,8 @@ class TextExtractor:
                 starts.append(offset)
                 offset += len(page) + 1
             return "\n".join(pages), starts
+        if mime_type in OFFICE_MIME_TYPES:
+            return extract_office_text(content, mime_type)
         raise ValueError("unsupported document MIME type")
 
 
@@ -209,7 +216,7 @@ class DocumentIngestionWorker:
             raise _IngestionFailure("blob_unavailable") from error
         except OSError as error:
             raise _IngestionFailure("blob_unavailable", retryable=True) from error
-        if not (mime_type.startswith("text/") or mime_type == "application/pdf"):
+        if mime_type not in DOCUMENT_MIME_TYPES:
             raise _IngestionFailure("unsupported_mime_type")
         try:
             text, page_starts = self.extractor.extract_with_pages(content, mime_type)
@@ -218,6 +225,8 @@ class DocumentIngestionWorker:
         pieces = self._chunks(text)
         if not pieces:
             raise _IngestionFailure("empty_content")
+        if len(pieces) > MAX_CHUNKS_PER_DOCUMENT:
+            raise _IngestionFailure("document_too_long")
         self.session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
         self.session.commit()
 
@@ -271,8 +280,9 @@ class DocumentIngestionWorker:
         """Rollback and remove partial chunks; store a safe error code and bounded retry state.
 
         When the job no longer exists, its document was deleted during ingestion (a
-        project purge): the cascade already removed the job and any chunks, so there
-        is nothing to record and the worker continues with the next job.
+        project purge or an administrator's document deletion): the cascade already
+        removed the job and any chunks, so there is nothing to record and the worker
+        continues with the next job.
         """
         self.session.rollback()
         job = self.session.get(IngestionJob, job_id)

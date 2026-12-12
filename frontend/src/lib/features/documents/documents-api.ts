@@ -5,7 +5,7 @@ export type CompanyDocumentUploader = {
   display_name: string;
 };
 
-export type CompanyDocument = {
+export type DocumentSummary = {
   document_id: string;
   title: string;
   original_filename: string;
@@ -17,7 +17,7 @@ export type CompanyDocument = {
   error_code: string | null;
 };
 
-export type CompanyDocumentProcessingStatus = {
+export type DocumentProcessingStatus = {
   document_id: string;
   status: CompanyDocumentStatus;
   error_code: string | null;
@@ -36,7 +36,7 @@ export type LibraryRef =
   { type: 'company'; project: null } | { type: 'project'; project: LibraryProject };
 
 /** One row of GET /documents: the company document fields plus its library. */
-export type LibraryDocument = CompanyDocument & { library: LibraryRef };
+export type LibraryDocument = DocumentSummary & { library: LibraryRef };
 
 /**
  * Library to list. It only narrows what the user may read; the server checks access,
@@ -69,7 +69,7 @@ export type UploadDocumentInput = {
 
 export type UploadDocumentReceipt = {
   request_id: string;
-  document: CompanyDocument;
+  document: DocumentSummary;
 };
 
 export function buildDocumentFormData(input: UploadDocumentInput): FormData {
@@ -116,6 +116,7 @@ const safeHttpErrorCodes = [
   // for an upload target: missing or purged.
   'project_not_found',
   'project_archived',
+  'document_not_found',
 ];
 
 async function readDocumentsHttpError(
@@ -147,7 +148,7 @@ export function isCompanyDocumentStatus(value: unknown): value is CompanyDocumen
   return value === 'pending' || value === 'running' || value === 'ready' || value === 'failed';
 }
 
-export function isCompanyDocument(value: unknown): value is CompanyDocument {
+export function isDocumentSummary(value: unknown): value is DocumentSummary {
   if (!isRecord(value)) return false;
 
   return (
@@ -170,9 +171,7 @@ export function isCompanyDocument(value: unknown): value is CompanyDocument {
   );
 }
 
-export function isCompanyDocumentProcessingStatus(
-  value: unknown,
-): value is CompanyDocumentProcessingStatus {
+export function isDocumentProcessingStatus(value: unknown): value is DocumentProcessingStatus {
   return (
     isRecord(value) &&
     isNonEmptyString(value.document_id) &&
@@ -199,7 +198,7 @@ function isLibraryRef(value: unknown): value is LibraryRef {
 }
 
 export function isLibraryDocument(value: unknown): value is LibraryDocument {
-  return isCompanyDocument(value) && isLibraryRef((value as Record<string, unknown>).library);
+  return isDocumentSummary(value) && isLibraryRef((value as Record<string, unknown>).library);
 }
 
 export function isLibraryDocumentsPage(value: unknown): value is LibraryDocumentsPage {
@@ -213,7 +212,7 @@ export function isLibraryDocumentsPage(value: unknown): value is LibraryDocument
 }
 
 export function isUploadDocumentReceipt(value: unknown): value is UploadDocumentReceipt {
-  return isRecord(value) && isNonEmptyString(value.request_id) && isCompanyDocument(value.document);
+  return isRecord(value) && isNonEmptyString(value.request_id) && isDocumentSummary(value.document);
 }
 
 function uploadUrl(target: UploadTarget): string {
@@ -268,10 +267,67 @@ export async function uploadDocument(
   return result;
 }
 
-export async function getCompanyDocumentProcessingStatus(
+/**
+ * URL of a document's stored file, served only through the authorized content route.
+ *
+ * The server checks read access on every request, so the URL grants nothing by itself.
+ * `page` adds a `#page=N` fragment that browser PDF viewers use to open the cited page;
+ * other viewers ignore it.
+ */
+export function documentContentUrl(
+  documentId: string,
+  { download = false, page = null }: { download?: boolean; page?: number | null } = {},
+): string {
+  const url = `/documents/${encodeURIComponent(documentId)}/content`;
+  return `${url}${download ? '?download=1' : ''}${page ? `#page=${page}` : ''}`;
+}
+
+/**
+ * Delete one whole document with its file and chunks (admins only).
+ *
+ * Resolves on 204. A document that is already gone answers 404 `document_not_found`
+ * (DocumentsApiError with that code); a role lost meanwhile answers 403 `admin_required`.
+ */
+export async function deleteDocument(
+  documentId: string,
+  csrfToken: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`/admin/documents/${encodeURIComponent(documentId)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': csrfToken },
+      signal,
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new DocumentsApiError('network');
+  }
+
+  if (!response.ok) {
+    throw await readDocumentsHttpError(response, signal);
+  }
+
+  if (response.status !== 204) {
+    throw new DocumentsApiError('invalid_response');
+  }
+}
+
+/**
+ * Tell whether a browser can show a document type itself (PDF and text).
+ *
+ * The content route sends DOCX, XLSX and PPTX as attachments, so those are only downloaded.
+ */
+export function isBrowserViewable(mimeType: string): boolean {
+  return mimeType === 'application/pdf' || mimeType.startsWith('text/');
+}
+
+export async function getDocumentProcessingStatus(
   documentId: string,
   signal?: AbortSignal,
-): Promise<CompanyDocumentProcessingStatus> {
+): Promise<DocumentProcessingStatus> {
   let response: Response;
   try {
     response = await fetch(`/documents/${encodeURIComponent(documentId)}/status`, {
@@ -296,7 +352,7 @@ export async function getCompanyDocumentProcessingStatus(
     throw new DocumentsApiError('invalid_response');
   }
 
-  if (!isCompanyDocumentProcessingStatus(result) || result.document_id !== documentId) {
+  if (!isDocumentProcessingStatus(result) || result.document_id !== documentId) {
     throw new DocumentsApiError('invalid_response');
   }
 

@@ -147,6 +147,7 @@ test('project overview makes document statuses unambiguous', async (t) => {
             text('documents.columns.status'),
             text('documents.columns.uploadedAt'),
             text('documents.columns.uploader'),
+            text('documents.columns.actions'),
           ]);
           assert.equal([...table.matchAll(/<tbody\b[^>]*>|<tr\b[^>]*>/g)].length, 1 + 1 + 3);
         });

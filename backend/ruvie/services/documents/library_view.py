@@ -11,7 +11,7 @@ _SAFE_ERROR_CODE = re.compile(r"^[a-z0-9_]{1,64}$")
 
 
 @dataclass(frozen=True)
-class CompanyDocumentView:
+class DocumentView:
     """Public fields of one document; never holds the blob URI or project."""
     document_id: str
     title: str
@@ -73,7 +73,7 @@ class LibraryProjectView:
 @dataclass(frozen=True)
 class LibraryDocumentView:
     """One document of any library: the public document fields plus its library."""
-    document: CompanyDocumentView
+    document: DocumentView
     library_type: str
     project: LibraryProjectView | None
 
@@ -92,10 +92,10 @@ def library_document_view(row) -> LibraryDocumentView:
     return LibraryDocumentView(company_document_view((document, job, uploader)), document.scope, project_view)
 
 
-def company_document_view(row) -> CompanyDocumentView:
+def company_document_view(row) -> DocumentView:
     """Build the public view from one ``document_rows`` result row."""
     document, job, uploader = row
-    return CompanyDocumentView(
+    return DocumentView(
         document_id=document.id,
         title=document.title,
         original_filename=document.original_filename or "",

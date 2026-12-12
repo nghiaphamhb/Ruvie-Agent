@@ -14,8 +14,15 @@ from ruvie.adapters.blob_storage import BlobStore
 from ruvie.config import EmbeddingProfile
 from ruvie.models import MAX_DOCUMENT_BYTES, Document, IngestionJob, Project
 from ruvie.services.accounts import AdminAccountService
+from ruvie.services.documents.formats import (
+    DOCX_MIME_TYPE,
+    PPTX_MIME_TYPE,
+    XLSX_MIME_TYPE,
+    UnsupportedDocumentError,
+    inspect_office_package,
+)
 from ruvie.services.documents.library_view import (
-    CompanyDocumentView,
+    DocumentView,
     company_document_view,
     document_rows,
 )
@@ -24,30 +31,59 @@ MAX_TITLE_LENGTH = 500
 MAX_FILENAME_LENGTH = 255
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
+# Extension of the blob key and of the file name used when the upload has none.
+_EXTENSIONS = {
+    "application/pdf": ".pdf",
+    "text/plain": ".txt",
+    "text/csv": ".csv",
+    "text/markdown": ".md",
+    DOCX_MIME_TYPE: ".docx",
+    XLSX_MIME_TYPE: ".xlsx",
+    PPTX_MIME_TYPE: ".pptx",
+}
+_TEXT_TYPES_BY_EXTENSION = {".csv": "text/csv", ".md": "text/markdown", ".markdown": "text/markdown"}
+
 
 class UploadValidationError(ValueError):
     """The bytes are not a supported document type."""
 
 
-def detect_mime_type(content: bytes) -> str:
+def detect_mime_type(content: bytes, filename: str | None = None) -> str:
     """Detect a supported type from the bytes; the uploaded Content-Type is not trusted.
 
+    The file name only tells apart kinds of UTF-8 text; binary formats are recognised
+    from their bytes alone.
+
+    Args:
+        content: The uploaded bytes.
+        filename: The uploaded file name, used only for ``.csv``, ``.md`` and
+            ``.markdown`` text.
+
     Returns:
-        ``application/pdf`` for PDF bytes, otherwise ``text/plain`` for valid
-        UTF-8 text without control characters other than tab and line breaks.
+        ``application/pdf`` for PDF bytes; the DOCX, XLSX or PPTX type for a safe Office
+        package; otherwise, for valid UTF-8 text without control characters other than
+        tab and line breaks, ``text/csv`` or ``text/markdown`` by extension and
+        ``text/plain`` for any other name.
 
     Raises:
-        UploadValidationError: When the bytes are neither PDF nor such text.
+        UploadValidationError: When the bytes are none of these, or an Office package
+            is unsafe (see ``inspect_office_package``).
     """
     if content.startswith(b"%PDF-"):
         return "application/pdf"
+    if content.startswith(b"PK\x03\x04"):
+        try:
+            return inspect_office_package(content)
+        except UnsupportedDocumentError as error:
+            raise UploadValidationError("unsupported Office package") from error
     try:
         text = content.decode("utf-8")
     except UnicodeDecodeError as error:
-        raise UploadValidationError("file must be PDF or UTF-8 text") from error
+        raise UploadValidationError("file must be a supported document or UTF-8 text") from error
     if not text or any((ord(char) < 32 and char not in "\t\n\r") or 127 <= ord(char) <= 159 for char in text):
-        raise UploadValidationError("file must be PDF or UTF-8 text")
-    return "text/plain"
+        raise UploadValidationError("file must be a supported document or UTF-8 text")
+    extension = Path((filename or "").replace("\\", "/")).suffix.lower()
+    return _TEXT_TYPES_BY_EXTENSION.get(extension, "text/plain")
 
 
 class DocumentUploadError(ValueError):
@@ -106,7 +142,7 @@ class DocumentUploadService:
         self.blob_store = blob_store
         self.embedding_profile = embedding_profile
 
-    def upload(self, request: DocumentUploadRequest) -> CompanyDocumentView:
+    def upload(self, request: DocumentUploadRequest) -> DocumentView:
         """Store one document, or return the earlier receipt for a repeated request.
 
         The administrator row is locked for the transaction, so concurrent requests
@@ -145,7 +181,7 @@ class DocumentUploadService:
 
         title, filename, content, mime_type = self._validate(request)
         document_id = str(uuid4())
-        suffix = ".pdf" if mime_type == "application/pdf" else ".txt"
+        suffix = _EXTENSIONS[mime_type]
         # The key holds no user data; the URI never leaves the backend.
         prefix = "company" if target.scope == "company" else f"projects/{target.project_id}"
         blob_uri = self.blob_store.put(
@@ -211,7 +247,7 @@ class DocumentUploadService:
         if len(request.content) > MAX_DOCUMENT_BYTES:
             raise DocumentUploadError("file_too_large")
         try:
-            mime_type = detect_mime_type(request.content)
+            mime_type = detect_mime_type(request.content, request.filename)
         except UploadValidationError:
             raise DocumentUploadError("file_type_unsupported") from None
         return title, self._clean_filename(request.filename, mime_type), request.content, mime_type
@@ -221,7 +257,7 @@ class DocumentUploadService:
         """Keep only the base name, shortened to the column size with its extension kept."""
         name = Path((filename or "").replace("\\", "/")).name.strip()
         if not name:
-            name = "document.pdf" if mime_type == "application/pdf" else "document.txt"
+            name = f"document{_EXTENSIONS[mime_type]}"
         if len(name) > MAX_FILENAME_LENGTH:
             suffix = Path(name).suffix[:16]
             name = name[: MAX_FILENAME_LENGTH - len(suffix)] + suffix
@@ -247,7 +283,7 @@ class DocumentUploadService:
         self.session.flush()
         self.session.add(IngestionJob(id=str(uuid4()), document_id=document_id))
 
-    def _receipt_for(self, actor_user_id: str, request_id: str) -> CompanyDocumentView | None:
+    def _receipt_for(self, actor_user_id: str, request_id: str) -> DocumentView | None:
         """Load the document this actor created with this request ID, if any."""
         row = self.session.execute(
             document_rows()

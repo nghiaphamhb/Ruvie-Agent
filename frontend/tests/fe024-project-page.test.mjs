@@ -405,7 +405,10 @@ test('project page renders tabs, overview, members and the locked library', asyn
               props: { ...base, page, initialTab: 'documents', canAdmin },
             }).body;
             assert.equal(html.includes(text('documents.addDocument')), visible);
-            assert.equal(/<dialog\b/.test(html), visible);
+            assert.equal(
+              /<dialog\b[^>]*class="[^"]*\bdocument-upload-dialog\b/.test(html),
+              visible,
+            );
           });
         }
 

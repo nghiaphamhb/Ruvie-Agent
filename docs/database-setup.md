@@ -183,3 +183,16 @@ so a purged project frees its name; its code stays reserved.
   project (`cannot downgrade: project conversations exist`) or when a new project reuses
   the name of a purged one (`cannot downgrade: a purged project shares its name`). Rename
   that project first; project conversations can only be removed by purging their project.
+## F027 document formats and size migration
+
+Migration `0024_document_formats_and_size` replaces two check constraints on
+`documents`: `ck_documents_mime_type` also accepts `text/csv`, `text/markdown` and the
+DOCX, XLSX and PPTX types (`application/vnd.openxmlformats-officedocument.*`), and
+`ck_documents_size` allows up to 104 857 600 bytes (100 MiB) instead of 25 MiB. Stored
+documents are not changed. Which formats an upload accepts is decided by the
+application, not by this migration.
+
+- The downgrade to `0023_drop_audit_events` stops without changing anything when a
+  document uses a format added here (`cannot downgrade: documents use formats added in
+  0024`) or is larger than 25 MiB (`cannot downgrade: documents larger than 25 MiB exist`).
+  An administrator must delete those documents first.

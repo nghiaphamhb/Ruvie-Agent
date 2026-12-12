@@ -9,7 +9,17 @@ import path from 'node:path';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.RUVIE_PLAYWRIGHT_PATH || 'playwright');
 const root = fileURLToPath(new URL('../dist/', import.meta.url));
+const downloadFixtures = new Map();
 const server = createServer(async (req, res) => {
+  const fixture = downloadFixtures.get(req.url);
+  if (fixture) {
+    fixture.requests++;
+    res.writeHead(200, {
+      'Content-Type': fixture.mimeType,
+      'Content-Disposition': `attachment; filename="${fixture.filename}"`,
+    });
+    return res.end('F027 Office download HTTP fixture');
+  }
   const pathname = new URL(req.url, 'http://localhost').pathname;
   const target = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
   if (!target.startsWith(path.resolve(root) + path.sep)) return res.writeHead(403).end();
@@ -52,11 +62,13 @@ try {
     executablePath: process.env.RUVIE_BROWSER_PATH || undefined,
   });
   await mkdir(new URL('../../logs/fe021/', import.meta.url), { recursive: true });
-  for (const [locale, caption] of [
-    ['vi-VN', 'Kho tÃ i liá»‡u'],
-    ['en-US', 'Document library'],
-    ['ru-RU', 'Ð‘Ð¸Ð±Ð»Ð¸Ð¾Ñ‚ÐµÐºÐ° Ð´Ð¾ÐºÑƒÐ¼ÐµÐ½Ñ‚Ð¾Ð²'],
-  ]) {
+  for (const locale of ['vi-VN', 'en-US', 'ru-RU']) {
+    const readerCatalog = JSON.parse(
+      await readFile(
+        new URL(`../src/lib/i18n/locales/${locale}/translation.json`, import.meta.url),
+        'utf8',
+      ),
+    );
     const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, locale });
     const page = await context.newPage();
     page.setDefaultTimeout(7000);
@@ -112,18 +124,30 @@ try {
     });
     await page.goto(`${origin}/?view=documents`);
     const section = page.locator('section[aria-labelledby="documents-heading"]');
-    await page.getByRole('heading', { name: caption, exact: true }).waitFor();
+    await page
+      .getByRole('heading', { name: readerCatalog['documents.tableCaption'], exact: true })
+      .waitFor();
     await section.locator('tbody tr').waitFor();
     // FE024: Documents opens on "All", which adds the Library column after the title.
     assert.equal(await section.locator('th').count(), 6);
-    assert.equal(await section.locator('td').nth(5).textContent(), 'Library Admin');
-    assert.equal(await page.locator('.upload-form').count(), 0);
-    const readerCatalog = JSON.parse(
-      await readFile(
-        new URL(`../src/lib/i18n/locales/${locale}/translation.json`, import.meta.url),
-        'utf8',
-      ),
+    assert.equal(await section.locator('td').nth(4).textContent(), 'Library Admin');
+    assert.equal(await section.locator('th').last().locator('.sr-only').count(), 1);
+    const titleLink = section.locator('a.title-text');
+    assert.equal(await titleLink.getAttribute('href'), '/documents/one/content');
+    assert.equal(await titleLink.getAttribute('target'), '_blank');
+    assert.equal(await titleLink.getAttribute('rel'), 'noopener noreferrer');
+    const downloadLink = section.locator('a.icon-action');
+    assert.equal(await downloadLink.getAttribute('href'), '/documents/one/content?download=1');
+    assert.notEqual(await downloadLink.getAttribute('download'), null);
+    await context.route('**/documents/one/content', (route) =>
+      route.fulfill({ contentType: 'text/plain', body: 'Fixture document content' }),
     );
+    const [opened] = await Promise.all([context.waitForEvent('page'), titleLink.click()]);
+    await opened.waitForURL(`${origin}/documents/one/content`);
+    assert.equal(await opened.locator('body').textContent(), 'Fixture document content');
+    await opened.close();
+    checks++;
+    assert.equal(await page.locator('.upload-form').count(), 0);
     const reload = section.getByRole('button', {
       name: readerCatalog['common.reload'],
       exact: true,
@@ -140,7 +164,8 @@ try {
       0,
     );
     assert.equal(await section.locator('input[type="file"]').count(), 0);
-    assert.equal(await section.locator('dialog').count(), 0);
+    assert.equal(await section.locator('dialog[open]').count(), 0);
+    assert.equal(await section.locator('button.icon-action.delete').count(), 0);
     // URL restoration intentionally does not move focus in WorkspacePage.
     await page.locator('#documents-heading').focus();
     assert.equal(
@@ -181,9 +206,7 @@ try {
     await page
       .getByRole('navigation')
       .getByRole('button', {
-        name: { 'vi-VN': 'TÃ i liá»‡u', 'en-US': 'Documents', 'ru-RU': 'Ð”Ð¾ÐºÑƒÐ¼ÐµÐ½Ñ‚Ñ‹' }[
-          locale
-        ],
+        name: readerCatalog['nav.documents'],
         exact: true,
       })
       .click();
@@ -278,8 +301,188 @@ try {
     await context.close();
   }
 
+  console.log(`Documents reader browser: ${checks} checks passed, 0 failed, 0 skipped`);
+  let deleteChecks = 0;
+  for (const locale of ['vi-VN', 'en-US', 'ru-RU']) {
+    const catalog = JSON.parse(
+      await readFile(
+        new URL(`../src/lib/i18n/locales/${locale}/translation.json`, import.meta.url),
+        'utf8',
+      ),
+    );
+    for (const colorScheme of ['light', 'dark']) {
+      const context = await browser.newContext({
+        viewport: { width: 1366, height: 768 },
+        locale,
+        colorScheme,
+        reducedMotion: 'reduce',
+      });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(7000);
+        page.on('pageerror', (error) => errors.push(error.message));
+        await page.addInitScript(
+          (locale) => localStorage.setItem('ruvie.ui.locale', locale),
+          locale,
+        );
+        let items = [row('delete /?#', 'Delete guide')];
+        let result = 'held';
+        let releaseDelete;
+        const deletes = [];
+        await page.route('**/*', async (route) => {
+          const request = route.request();
+          const api = new URL(request.url()).pathname;
+          if (!/^\/(auth|admin|projects|documents|models|llm|conversations)(\/|$)/.test(api))
+            return route.continue();
+          const json = (data, status = 200) =>
+            route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
+          if (api === '/auth/setup') return json({ requires_initial_admin: false });
+          if (api === '/auth/session')
+            return json({
+              user: { id: 'delete-admin', system_role: 'admin', display_name: 'Admin' },
+              csrf_token: 'csrf',
+            });
+          if (api === '/auth/presence') return json({});
+          if (api === '/projects') return json({ items: [] });
+          if (api === '/conversations') return json({ items: [], next_cursor: null });
+          if (api === '/models')
+            return json({
+              models: [{ id: 'one', name: 'Model' }],
+              selected_model_id: 'one',
+              selection_required: false,
+            });
+          if (api === '/llm/connection')
+            return json({ configured: false, configuration_version: 1, selected_model_id: 'one' });
+          if (api === '/documents') return json({ items, next_cursor: null });
+          if (request.method() === 'DELETE') {
+            deletes.push(request);
+            assert.equal(api, '/admin/documents/delete%20%2F%3F%23');
+            assert.equal(request.headers()['x-csrf-token'], 'csrf');
+            if (result === 'failure') return json({ detail: { code: 'PRIVATE SQL' } }, 500);
+            if (result === 'csrf') return json({ detail: { code: 'csrf_invalid' } }, 403);
+            if (result === 'admin') return json({ detail: { code: 'admin_required' } }, 403);
+            if (result === 'gone') {
+              items = [];
+              return json({ detail: { code: 'document_not_found' } }, 404);
+            }
+            return new Promise((resolve) => {
+              releaseDelete = async () => {
+                items = [];
+                await route.fulfill({ status: 204 });
+                resolve();
+              };
+            });
+          }
+          return json({}, 404);
+        });
+        const section = page.locator('section[aria-labelledby="documents-heading"]');
+        const dialog = page.locator('dialog.document-delete-dialog[open]');
+        const start = async () => {
+          await page.goto(`${origin}/?view=documents`);
+          await section.locator('button.icon-action.delete').click();
+          await dialog.waitFor();
+          assert.equal(await dialog.getAttribute('aria-label'), catalog['documents.delete.title']);
+          assert.equal(
+            (await dialog.locator('.description').textContent()).trim(),
+            catalog['documents.delete.description'].replace('{{title}}', 'Delete guide'),
+          );
+          assert.equal(
+            (await dialog.locator('.warning').textContent()).trim(),
+            catalog['documents.delete.citationWarning'],
+          );
+        };
+        await start();
+        await dialog.getByRole('button', { name: catalog['admin.cancel'], exact: true }).click();
+        await dialog.waitFor({ state: 'hidden' });
+        assert.equal(deletes.length, 0);
+        assert.equal(await section.locator('tbody tr').count(), 1);
+        deleteChecks++;
+
+        await section.locator('button.icon-action.delete').click();
+        const confirm = dialog.getByRole('button', {
+          name: catalog['documents.delete.confirm'],
+          exact: true,
+        });
+        assert.equal(
+          await dialog.evaluate((element) => getComputedStyle(element).borderRadius),
+          '4px',
+        );
+        assert.equal(
+          await confirm.evaluate((element) => getComputedStyle(element).borderRadius),
+          '8px',
+        );
+        assert.equal(
+          await confirm.evaluate((element) => getComputedStyle(element).backgroundColor),
+          'rgb(185, 28, 28)',
+        );
+        await Promise.all([
+          page.waitForRequest((request) => request.method() === 'DELETE'),
+          confirm.click(),
+        ]);
+        for (const button of await dialog.locator('button').all())
+          assert.equal(await button.isDisabled(), true);
+        await page.keyboard.press('Escape');
+        assert.equal(await dialog.isVisible(), true);
+        await releaseDelete();
+        await dialog.waitFor({ state: 'hidden' });
+        await section.locator('.empty').waitFor();
+        await page
+          .getByText(catalog['documents.delete.deleted'].replace('{{title}}', 'Delete guide'), {
+            exact: true,
+          })
+          .waitFor();
+        assert.equal(deletes.length, 1);
+        assert.equal(await section.locator('tbody tr').count(), 0);
+        deleteChecks++;
+
+        for (const [mode, code] of [
+          ['failure', 'delete_failed'],
+          ['csrf', 'session_check'],
+        ]) {
+          items = [row('delete /?#', 'Delete guide')];
+          result = mode;
+          await start();
+          await confirm.click();
+          await dialog.getByRole('alert').waitFor();
+          assert.equal(
+            (await dialog.getByRole('alert').textContent()).trim(),
+            catalog[`documents.delete.errors.${code}`],
+          );
+          assert.equal(await confirm.isEnabled(), true);
+          assert.equal(await section.locator('tbody tr').count(), 1);
+          assert.ok(!(await dialog.textContent()).includes('PRIVATE'));
+          deleteChecks++;
+        }
+        result = 'gone';
+        await confirm.click();
+        await dialog.waitFor({ state: 'hidden' });
+        await section.locator('.empty').waitFor();
+        await page
+          .getByText(catalog['documents.delete.gone'].replace('{{title}}', 'Delete guide'), {
+            exact: true,
+          })
+          .waitFor();
+        deleteChecks++;
+
+        items = [row('delete /?#', 'Delete guide')];
+        result = 'admin';
+        await start();
+        await confirm.click();
+        await dialog.waitFor({ state: 'hidden' });
+        assert.equal(await section.locator('tbody tr').count(), 1);
+        deleteChecks++;
+        console.log(`PASS delete dialog: ${locale} ${colorScheme}`);
+      } finally {
+        await context.close();
+      }
+    }
+  }
+  console.log(`Documents delete browser: ${deleteChecks} checks passed, 0 failed, 0 skipped`);
+  assert.deepEqual(errors, [], 'Reader and delete scenarios must have no page errors');
+
   const adminFailures = [];
   let adminChecks = 0;
+  let formatChecks = 0;
   for (const locale of ['vi-VN', 'en-US', 'ru-RU']) {
     const catalog = JSON.parse(
       await readFile(
@@ -343,10 +546,21 @@ try {
               assert.ok(requestId, 'Multipart request_id must be present');
               const acceptedTitle = body.match(/name="title"\r\n\r\n([^\r]+)/)?.[1];
               assert.ok(acceptedTitle, 'Multipart title must be present');
+              const acceptedFile = body.match(
+                /name="file"; filename="([^"]+)"\r\nContent-Type: ([^\r]+)\r\n\r\n/,
+              );
+              assert.ok(acceptedFile, 'Multipart file name and MIME type must be present');
               const accepted = {
                 ...row(`uploaded-${uploadNumber}`, acceptedTitle),
+                original_filename: acceptedFile[1],
+                mime_type: acceptedFile[2],
                 status: 'pending',
               };
+              downloadFixtures.set(`/documents/${accepted.document_id}/content?download=1`, {
+                filename: acceptedFile[1],
+                mimeType: acceptedFile[2],
+                requests: 0,
+              });
               const send = async () => {
                 uploaded.push(accepted);
                 await json({ request_id: requestId, document: accepted }, 202);
@@ -359,6 +573,10 @@ try {
                   };
                 });
               return send();
+            }
+            if (/^\/documents\/uploaded-\d+\/content$/.test(api)) {
+              assert.equal(url.searchParams.get('download'), '1');
+              return route.continue();
             }
             if (/^\/documents\/uploaded-\d+\/status$/.test(api)) {
               const document = uploaded.find((item) => item.document_id === api.split('/')[2]);
@@ -435,7 +653,7 @@ try {
             'fe021-private-replacement',
             'FE021 private edited title',
             'empty-private.txt',
-            'unsupported-private.docx',
+            'unsupported-private.docm',
             'drop-private-a.txt',
             'drop-private-b.txt',
           ];
@@ -510,7 +728,12 @@ try {
             exact: true,
           });
           assert.equal(await add.count(), 1);
-          const dialog = section.locator('dialog');
+          const dialog = section.locator('dialog.document-upload-dialog');
+          const openCompanyUpload = async () => {
+            await add.click();
+            const target = dialog.locator('#upload-target');
+            if (await target.count()) await target.selectOption('company');
+          };
           const drop = dialog.getByRole('button', {
             name: catalog['documents.upload.drop'],
             exact: true,
@@ -524,7 +747,7 @@ try {
             name: catalog['documents.upload.submit'],
             exact: true,
           });
-          await add.click();
+          await openCompanyUpload();
           await dialog.waitFor({ state: 'visible' });
           await page.waitForFunction(() =>
             document.activeElement?.hasAttribute('data-dialog-initial-focus'),
@@ -566,7 +789,7 @@ try {
           await page.keyboard.press('Escape');
           await dialog.waitFor({ state: 'hidden' });
           assert.equal(await add.evaluate((element) => element === document.activeElement), true);
-          await add.click();
+          await openCompanyUpload();
           await dialog.waitFor({ state: 'visible' });
           const bounds = await dialog.boundingBox();
           assert.ok(
@@ -578,7 +801,7 @@ try {
           assert.equal(await add.evaluate((element) => element === document.activeElement), true);
           adminChecks++;
 
-          await add.click();
+          await openCompanyUpload();
           await dialog.waitFor({ state: 'visible' });
           const input = dialog.locator('input[type="file"]');
           const title = dialog.locator('#upload-title');
@@ -594,13 +817,13 @@ try {
           assert.equal(await title.inputValue(), 'fe021-private-guide');
           await close.click();
           await dialog.waitFor({ state: 'hidden' });
-          await add.click();
+          await openCompanyUpload();
           await dialog.waitFor({ state: 'visible' });
           assert.equal(await dialog.locator('.file-row strong').textContent(), file.name);
           assert.equal(await title.inputValue(), 'fe021-private-guide');
           await cancel.click();
           await dialog.waitFor({ state: 'hidden' });
-          await add.click();
+          await openCompanyUpload();
           await dialog.waitFor({ state: 'visible' });
           assert.equal(await dialog.locator('.file-row strong').textContent(), file.name);
           assert.equal(await title.inputValue(), 'fe021-private-guide');
@@ -675,10 +898,9 @@ try {
               ],
               [
                 {
-                  name: 'unsupported-private.docx',
-                  mimeType:
-                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                  buffer: Buffer.from('docx'),
+                  name: 'unsupported-private.docm',
+                  mimeType: 'application/vnd.ms-word.document.macroEnabled.12',
+                  buffer: Buffer.from('docm'),
                 },
                 'file_type_unsupported',
               ],
@@ -774,7 +996,7 @@ try {
             await assertControlSizes();
             adminChecks++;
 
-            await add.click();
+            await openCompanyUpload();
             await input.setInputFiles(file);
             await title.fill('Unknown upload');
             uploadMode = 'network';
@@ -789,7 +1011,7 @@ try {
             });
             await close.click();
             await dialog.waitFor({ state: 'hidden' });
-            await add.click();
+            await openCompanyUpload();
             assert.equal(await title.inputValue(), 'Unknown upload');
             assert.equal(await dialog.locator('.file-row strong').textContent(), file.name);
             await close.click();
@@ -797,7 +1019,7 @@ try {
 
             await section.getByRole('searchbox').fill('non-matching-filter');
             await section.locator('.empty').waitFor();
-            await add.click();
+            await openCompanyUpload();
             await title.fill('Received upload');
             uploadMode = 'accepted';
             await submit.click();
@@ -868,7 +1090,7 @@ try {
             const uploadTracked = async (name) => {
               const id = `uploaded-${uploadNumber + 1}`;
               trackingPlans.set(id, { enabled: false, round: 0 });
-              await add.click();
+              await openCompanyUpload();
               await input.setInputFiles(file);
               await title.fill(name);
               await submit.click();
@@ -966,7 +1188,7 @@ try {
               await add.waitFor();
             };
             const draft = async () => {
-              await add.click();
+              await openCompanyUpload();
               await input.setInputFiles(file);
               await title.fill('Permission draft');
             };
@@ -1014,7 +1236,7 @@ try {
             await releaseSession();
             holdSession = false;
             await add.waitFor();
-            await add.click();
+            await openCompanyUpload();
             assert.equal(await title.inputValue(), '');
             assert.equal(await dialog.locator('.file-row').count(), 0);
             await close.click();
@@ -1123,7 +1345,7 @@ try {
               const id = `uploaded-${uploadNumber + 1}`;
               const name = `Announcement ${locale} ${terminal}`;
               trackingPlans.set(id, { enabled: true, round: 0, terminal });
-              await add.click();
+              await openCompanyUpload();
               await input.setInputFiles(file);
               await title.fill(name);
               await submit.click();
@@ -1142,6 +1364,99 @@ try {
               await assertNoOverflow();
               adminChecks++;
             }
+
+            for (const formatFile of [
+              {
+                name: 'f027-guide.docx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                buffer: Buffer.from('F027 DOCX upload HTTP fixture'),
+              },
+              {
+                name: 'f027-data.csv',
+                mimeType: 'application/vnd.ms-excel',
+                buffer: Buffer.from('name,value\nRuvie,100\n'),
+              },
+            ]) {
+              await openCompanyUpload();
+              const [chooser] = await Promise.all([page.waitForEvent('filechooser'), drop.click()]);
+              await chooser.setFiles(formatFile);
+              await dialog.locator('.file-row').waitFor();
+              assert.equal(await dialog.locator('.file-row strong').textContent(), formatFile.name);
+              assert.equal(await dialog.locator('#upload-file-error').count(), 0);
+              await title.fill(formatFile.name);
+              const [sent] = await Promise.all([
+                page.waitForRequest(
+                  (request) =>
+                    request.method() === 'POST' &&
+                    new URL(request.url()).pathname === '/admin/documents/company',
+                ),
+                submit.click(),
+              ]);
+              await dialog.waitFor({ state: 'hidden' });
+              const multipart = sent.postDataBuffer();
+              assert.ok(multipart.includes(Buffer.from(`filename="${formatFile.name}"`)));
+              assert.ok(multipart.includes(Buffer.from(`Content-Type: ${formatFile.mimeType}`)));
+              assert.ok(multipart.includes(formatFile.buffer));
+              const acceptedRow = section.locator('tbody tr').filter({ hasText: formatFile.name });
+              await acceptedRow.waitFor();
+              formatChecks++;
+
+              if (formatFile.name.endsWith('.docx')) {
+                const officeTitle = acceptedRow.locator('a.title-text');
+                const href = await officeTitle.getAttribute('href');
+                assert.match(href, /^\/documents\/uploaded-\d+\/content\?download=1$/);
+                assert.notEqual(await officeTitle.getAttribute('download'), null);
+                assert.equal(await officeTitle.getAttribute('target'), null);
+                assert.equal(
+                  await officeTitle.getAttribute('aria-label'),
+                  catalog['documents.actions.download'].replace('{{title}}', formatFile.name),
+                );
+                const popups = [];
+                const onPopup = (opened) => popups.push(opened);
+                page.on('popup', onPopup);
+                try {
+                  const [download] = await Promise.all([
+                    page.waitForEvent('download'),
+                    officeTitle.click(),
+                  ]);
+                  assert.equal(download.suggestedFilename(), formatFile.name);
+                  assert.equal(download.url(), origin + href);
+                  assert.equal(await download.failure(), null);
+                  assert.equal(downloadFixtures.get(href).requests, 1);
+                  assert.deepEqual(popups, [], 'Office title must download without a new tab');
+                  assert.equal(page.url(), `${origin}/?view=documents`);
+                } finally {
+                  page.off('popup', onPopup);
+                }
+                formatChecks++;
+              }
+            }
+
+            await openCompanyUpload();
+            const postsBeforeMacro = uploadNumber;
+            await input.setInputFiles({
+              name: 'f027-macros.docm',
+              mimeType: 'application/vnd.ms-word.document.macroEnabled.12',
+              buffer: Buffer.from('F027 macro rejection HTTP fixture'),
+            });
+            const macroError = dialog.locator('#upload-file-error');
+            await macroError.waitFor();
+            assert.equal(
+              (await macroError.textContent()).trim(),
+              catalog['documents.upload.errors.file_type_unsupported'],
+            );
+            assert.equal(await macroError.getAttribute('role'), 'alert');
+            assert.equal(await dialog.locator('.file-row').count(), 0);
+            await title.fill('Rejected macro');
+            await submit.click();
+            await dialog.locator('#upload-file-error').waitFor();
+            assert.equal(await dialog.isVisible(), true);
+            assert.equal(uploadNumber, postsBeforeMacro, 'Rejected macro must never be sent');
+            await close.click();
+            formatChecks++;
+            console.log(
+              `PASS F027 formats: ${locale} DOCX/CSV sent, DOCM rejected, Office downloaded`,
+            );
           }
           console.log(`PASS upload dialog: ${scenario}`);
         } catch (error) {
@@ -1156,6 +1471,7 @@ try {
   console.log(
     `Documents upload browser: ${adminChecks} checks passed, ${adminFailures.length} scenarios failed, 0 skipped`,
   );
+  console.log(`F027 formats browser: ${formatChecks} checks passed, 0 skipped`);
   assert.deepEqual(adminFailures, [], 'All admin upload scenarios must pass');
   assert.deepEqual(errors, []);
   console.log(`Documents browser: ${checks} checks passed`);

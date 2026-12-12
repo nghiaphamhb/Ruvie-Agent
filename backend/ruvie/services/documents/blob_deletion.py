@@ -1,4 +1,4 @@
-"""Delete stored files queued in ``blob_deletions`` after their documents were purged."""
+"""Delete stored files queued in ``blob_deletions`` after their documents were deleted or purged."""
 from datetime import datetime, timedelta, timezone
 import logging
 

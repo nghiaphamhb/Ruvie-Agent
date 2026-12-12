@@ -56,6 +56,11 @@ test('all nineteen removed legacy upload keys are absent in every locale', () =>
 
 test('document literal and dynamic translation keys exist in every locale', async () => {
   const required = new Set([
+    'citations.openDocument',
+    'documents.columns.actions',
+    'documents.actions.open',
+    'documents.actions.download',
+    'documents.actions.downloadShort',
     ...['pending', 'running', 'ready', 'failed'].map((status) => `upload.status.${status}`),
     ...['ready', 'failed'].map((status) => `documents.processing.${status}`),
     ...[

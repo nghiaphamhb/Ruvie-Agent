@@ -101,9 +101,9 @@ Ruvie Agent hiện có một nền tảng tra cứu và hỏi đáp tài liệu 
 | --- | --- |
 | Xác thực | Đăng nhập bằng tài khoản được cấp, cookie session và danh tính được backend xác minh; chưa có đăng ký công khai |
 | Project và quyền tài liệu | Liệt kê project theo membership; tài liệu kho công ty cho mọi user đang hoạt động, tài liệu project cho thành viên đang hoạt động, admin đang hoạt động đọc mọi tài liệu |
-| Tiếp nhận tài liệu | Admin upload PDF hoặc văn bản UTF-8, tối đa 25 MiB; mỗi lần upload là một tài liệu mới, nội dung không sửa |
+| Tiếp nhận tài liệu | Admin upload PDF, DOCX, XLSX, PPTX, CSV, Markdown hoặc văn bản UTF-8, tối đa 100 MiB; mỗi lần upload là một tài liệu mới, nội dung không sửa |
 | Lưu trữ | File gốc nằm trong LocalBlobStore riêng tư; dữ liệu ứng dụng và vector nằm trong PostgreSQL với pgvector |
-| Ingestion | Worker riêng đọc file, trích xuất văn bản, chia đoạn, tạo embedding và đánh dấu job `ready` sau khi xử lý thành công; PDF ghi số trang cho từng đoạn |
+| Ingestion | Worker riêng đọc file, trích xuất văn bản, chia đoạn, tạo embedding và đánh dấu job `ready` sau khi xử lý thành công; PDF ghi số trang, PPTX ghi số slide cho từng đoạn |
 | Retrieval | Lọc tài liệu được đọc và có job `ready` trong SQL trước khi chọn kết quả theo độ tương đồng vector |
 | Chat | Gửi ngữ cảnh đã được cấp quyền tới LLM, nhận câu trả lời qua stream và trả citation khi có kết quả tài liệu |
 | Kết nối LLM | Lưu URL/key/model theo tài khoản trên backend; có cấu hình server dự phòng và SOCKS5 tùy chọn |

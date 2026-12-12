@@ -1,14 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { toast } from 'svelte-sonner';
   import { i18n } from '../../i18n/index.ts';
   import ColumnFilterMenu from '../../shared/ColumnFilterMenu.svelte';
   import Icon from '../../shared/Icon.svelte';
   import type { ProjectSummary } from '../projects/projects-api.ts';
+  import DocumentDeleteDialog from './DocumentDeleteDialog.svelte';
   import DocumentUploadDialog from './DocumentUploadDialog.svelte';
   import DocumentsTable from './DocumentsTable.svelte';
   import LibraryTree from './LibraryTree.svelte';
   import {
     isCompanyDocumentStatus,
+    type LibraryDocument,
     type LibraryRef,
     type LibrarySelection,
   } from './documents-api.ts';
@@ -80,6 +83,15 @@
   const canUpload = $derived(
     canAdmin && !documents.uploadLocked && (library.type === 'all' || currentTarget !== null),
   );
+
+  // Deletion is offered in every library, archived projects included; the server checks the role.
+  const canDelete = $derived(canAdmin && !documents.uploadLocked);
+  let pendingDelete = $state<LibraryDocument | null>(null);
+
+  function documentDeleted(document: LibraryDocument, gone: boolean) {
+    if (gone) toast.info($i18n.t('documents.delete.gone', { title: document.title }));
+    else toast.success($i18n.t('documents.delete.deleted', { title: document.title }));
+  }
 
   const filtered = $derived(documents.query.trim().length > 0 || documents.status !== undefined);
 
@@ -330,6 +342,13 @@
       keepHeader={headerFilterActive}
       {libraryHeader}
       {statusHeader}
+      ondelete={canDelete ? (document) => (pendingDelete = document) : undefined}
+    />
+    <DocumentDeleteDialog
+      document={canDelete ? pendingDelete : null}
+      ondelete={(document) => documents.deleteDocument(document)}
+      ondeleted={documentDeleted}
+      onclose={() => (pendingDelete = null)}
     />
     {#if canUpload}
       <DocumentUploadDialog {documents} targets={uploadTargets} />

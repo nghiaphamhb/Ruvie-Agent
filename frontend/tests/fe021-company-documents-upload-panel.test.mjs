@@ -25,7 +25,7 @@ test('upload panel renders localized drafts and accessible validation errors', a
     const { default: Panel } = await server.ssrLoadModule(
       '/src/lib/features/documents/DocumentUploadPanel.svelte',
     );
-    const { createDocumentsState } = await server.ssrLoadModule(
+    const { createDocumentsState, UPLOAD_ACCEPT } = await server.ssrLoadModule(
       '/src/lib/features/documents/documents-state.svelte.ts',
     );
     const { default: UploadDialog } = await server.ssrLoadModule(
@@ -123,7 +123,7 @@ test('upload panel renders localized drafts and accessible validation errors', a
       }
       const fileInputs = html.match(/<input\b[^>]*\btype="file"[^>]*>/g) ?? [];
       assert.equal(fileInputs.length, 1);
-      assert.match(fileInputs[0], /\baccept="\.pdf,\.txt,application\/pdf,text\/plain"/);
+      assert.equal(fileInputs[0].match(/\baccept="([^"]*)"/)?.[1], UPLOAD_ACCEPT);
       assert.doesNotMatch(fileInputs[0], /\smultiple(?:\s|=|\/?>)/);
       const dropButtons = [
         ...html.matchAll(/<button\b[^>]*class="[^"]*\bdrop\b[^"]*"[^>]*>[\s\S]*?<\/button>/g),

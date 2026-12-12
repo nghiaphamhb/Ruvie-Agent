@@ -8,7 +8,8 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from ruvie.api.documents import router as documents_router
+from ruvie.api.admin.documents import router as admin_documents_router
+from ruvie.api.documents import library_router, router as documents_router
 from ruvie.api.errors import SafeRoute
 from ruvie.api.projects import router as projects_router
 from ruvie.dependencies import get_authenticated_user_id, get_blob_store, get_session
@@ -103,6 +104,31 @@ def _app(router) -> TestClient:
 class DocumentRouteTests(unittest.TestCase):
     def setUp(self):
         self.client = _app(documents_router)
+
+    def test_openapi_uses_document_tags_and_schema_names(self):
+        app = FastAPI()
+        app.include_router(library_router)
+        app.include_router(admin_documents_router)
+        schema = app.openapi()
+        for path, method in (
+            ("/documents", "get"),
+            ("/documents/{document_id}/status", "get"),
+            ("/admin/documents/company", "post"),
+            ("/admin/documents/projects/{project_id}", "post"),
+        ):
+            with self.subTest(path=path, method=method):
+                tags = schema["paths"][path][method]["tags"]
+                self.assertIn("documents", tags)
+                self.assertNotIn("company-documents", tags)
+        schemas = schema["components"]["schemas"]
+        for current, previous in (
+            ("DocumentSummary", "CompanyDocument"),
+            ("DocumentUploadReceipt", "CompanyDocumentUploadReceipt"),
+            ("DocumentProcessingStatus", "CompanyDocumentProcessingStatus"),
+        ):
+            with self.subTest(schema=current):
+                self.assertIn(current, schemas)
+                self.assertNotIn(previous, schemas)
 
     def test_unexpected_content_failure_is_redacted(self):
         with patch("ruvie.api.documents.DocumentContentService.read", side_effect=RuntimeError("sql secret")):
