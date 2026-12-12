@@ -96,7 +96,6 @@ export class DocumentsApiError extends Error {
   }
 }
 
-// Accept only non-null objects that are not arrays.
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -116,7 +115,6 @@ const safeHttpErrorCodes = [
   // The project library is missing, purged, archived for a member or not the user's;
   // for an upload target: missing or purged.
   'project_not_found',
-  // Upload target project is archived.
   'project_archived',
 ];
 

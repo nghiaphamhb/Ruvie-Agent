@@ -43,7 +43,6 @@ test('project view keeps its project id in the URL and falls back without one', 
     conversationId: null,
     projectId: null,
   });
-  // A project id on another view is ignored.
   assert.equal(
     nav.readWorkspaceLocation('https://app.test/?view=documents&project=p1').projectId,
     null,

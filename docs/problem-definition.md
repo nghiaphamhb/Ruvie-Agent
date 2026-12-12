@@ -108,7 +108,6 @@ Ruvie Agent hiện có một nền tảng tra cứu và hỏi đáp tài liệu 
 | Chat | Gửi ngữ cảnh đã được cấp quyền tới LLM, nhận câu trả lời qua stream và trả citation khi có kết quả tài liệu |
 | Kết nối LLM | Lưu URL/key/model theo tài khoản trên backend; có cấu hình server dự phòng và SOCKS5 tùy chọn |
 | Ngôn ngữ giao diện | Tiếng Việt, tiếng Anh, tiếng Nga; lưu lựa chọn thủ công trên trình duyệt |
-| Audit | Ghi nhận các quyết định truy cập trong những luồng đã triển khai; bảng audit được bảo vệ khỏi sửa/xóa |
 
 Luồng tiếp nhận tài liệu hiện tại gồm hai giai đoạn:
 

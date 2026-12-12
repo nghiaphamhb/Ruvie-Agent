@@ -256,7 +256,6 @@
             </button>
           </div>
 
-          <!-- Under the key action: the new key, or a note that a key is saved. -->
           <div class="key-extra">
             {#if owner.keyAction === 'replace'}
               <div class="key-entry">
@@ -950,7 +949,6 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  /* Step 1 in two columns: address and key action on top, network and key details below. */
   .fields {
     grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
     grid-template-areas:
@@ -986,14 +984,12 @@
     flex: none;
     gap: 8px;
   }
-  /* Icon-only reload, square like the other icon buttons. */
   .reload {
     display: grid;
     place-items: center;
     width: 44px;
     padding: 0;
   }
-  /* A successful connection check reads as success: green text next to the check. */
   .connection-actions .verified {
     color: #15803d;
   }

@@ -111,7 +111,6 @@
     })),
   ]);
 
-  // Shown after a project library disappeared (archived, removed from it, or purged).
   let libraryUnavailable = $state(false);
 
   const libraryName = $derived.by(() => {
@@ -134,7 +133,6 @@
 
   $effect(() => {
     if (documents.error !== 'project_unavailable' || lockedLibrary) return;
-    // The server no longer lets this user open the project: go back to every library.
     libraryUnavailable = true;
     void documents.setLibrary({ type: 'all' });
     onprojectsstale();
@@ -157,20 +155,17 @@
     }
   }
 
-  /** Apply a Status header choice; an empty value clears the status filter. */
   function changeStatus(value: string) {
     if (value === '' || isCompanyDocumentStatus(value)) {
       void documents.setStatus(value === '' ? undefined : value);
     }
   }
 
-  /** Clear search and status; the chosen library stays. */
   function clearFilters() {
     documents.setQuery('');
     void documents.setStatus(undefined);
   }
 
-  /** Clear the filters that hide the accepted document, open its library, hide the notice. */
   function showReceiptDocument() {
     clearFilters();
     const target = documents.receiptNotice?.library;
@@ -205,7 +200,6 @@
           <!-- Inside the project page, whose own h1 receives the view focus. -->
           <h2 id="documents-heading">{$i18n.t('documents.tableCaption')}</h2>
         {:else if library.type !== 'all' && libraryName}
-          <!-- One library chosen: its name is the title, the page name sits above it. -->
           <p class="eyebrow">{$i18n.t('documents.tableCaption')}</p>
           <h1 id="documents-heading" data-view-heading tabindex="-1">{libraryName}</h1>
         {:else}

@@ -149,5 +149,3 @@ class LlmLocalOriginConfigurationTests(unittest.TestCase):
             os.environ["LLM_ALLOWED_LOCAL_ORIGINS"] = " http://localhost:11434/, http://127.0.0.1:11434 "
             self.assertEqual(load_settings().llm_allowed_local_origins, ("http://localhost:11434", "http://127.0.0.1:11434"))
 
-
-# Personal connection API scenarios were replaced by F016 organization API/service tests.

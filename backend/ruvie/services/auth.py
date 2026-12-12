@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from ruvie.contracts.auth import ChangePasswordRequest, RegisterRequest
 
 from ruvie.models import AuthSession, User
-from ruvie.services.audit import AuditEventWriter
 
 
 SESSION_HOURS = 12
@@ -165,15 +164,6 @@ class AuthService:
                     AuthSession.id != current_session.id,
                 )
             )
-            AuditEventWriter.append(
-                self.session,
-                actor_user_id,
-                action="account.password_change",
-                resource_type="user",
-                resource_id=actor_user_id,
-                outcome="allow",
-                reason="self_service",
-            )
             self.session.commit()
             return ChangedPasswordResult(user_id=actor_user_id)
         except Exception:
@@ -185,7 +175,7 @@ class AuthService:
         return self.session.scalar(select(User.id).limit(1)) is None
 
     def register(self, display_name: str, email: str, password: str) -> RegisteredAccount:
-        """Bootstrap one admin, session and audit atomically, without resource grants."""
+        """Bootstrap one admin and its session atomically, without resource grants."""
         body = RegisterRequest(display_name=display_name, email=email, password=password)
         try:
             # Shared across processes, held until commit/rollback. Check emptiness only
@@ -201,10 +191,6 @@ class AuthService:
             # Flush the parent row before its FK-dependent session; neither write is committed yet.
             self.session.flush()
             created = self._stage_session(user.id)
-            AuditEventWriter.append(
-                self.session, user.id, action="account.bootstrap", resource_type="user",
-                resource_id=user.id, outcome="allow", reason="created_as_admin",
-            )
             self.session.commit()
             return RegisteredAccount(user=user, created_session=created)
         except Exception:

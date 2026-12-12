@@ -9,7 +9,6 @@ import {
 } from './admin-projects-api.ts';
 import type { AdminProjectResult } from './admin-projects-state.svelte.ts';
 
-/** How many accounts one member search shows. */
 export const MEMBER_SEARCH_LIMIT = 10;
 
 /**
@@ -45,7 +44,6 @@ export function createProjectMembersAdminState({
     loaded: false,
     loading: false,
     error: null as 'load_failed' | null,
-    // Id of the account with a write in flight.
     busy: null as string | null,
   });
   let disposed = false;

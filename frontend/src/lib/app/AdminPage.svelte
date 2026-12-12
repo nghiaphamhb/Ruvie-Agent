@@ -26,7 +26,6 @@
     onselect?: (view: AdminView) => Promise<void>;
     /** Called after a project write, so the Projects owner reloads its list. */
     onprojectschanged?: () => void;
-    /** Open the shared project page for one project. */
     onopenproject?: (projectId: string) => void;
     settings?: Snippet;
     active?: boolean;

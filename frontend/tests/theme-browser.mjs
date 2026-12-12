@@ -181,7 +181,6 @@ try {
   await page.screenshot({
     path: fileURLToPath(new URL('../../logs/theme/light-desktop.png', import.meta.url)),
   });
-  // Verify actual text/background contrast on both themes using browser-resolved tokens.
   for (const choice of ['Sáng', 'Tối']) {
     await settings();
     await page.getByRole('radio', { name: choice, exact: true }).check();

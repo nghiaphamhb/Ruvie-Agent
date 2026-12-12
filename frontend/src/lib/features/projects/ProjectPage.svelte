@@ -37,9 +37,7 @@
     currentUserId?: string;
     /** The user's own conversations in this project; the tab is shown only when given. */
     conversations?: ReturnType<typeof createConversationListState>;
-    /** Open one conversation in Chat. */
     onopenconversation?: (id: string) => void;
-    /** Start an empty chat whose first question creates a conversation in this project. */
     onnewchat?: (project: { id: string; name: string }) => void;
     page: ReturnType<typeof createProjectPageState>;
     documents: ReturnType<typeof createDocumentsState>;
@@ -49,7 +47,6 @@
     /** Tab shown first; the page always opens on Overview from navigation. */
     initialTab?: 'overview' | 'documents' | 'conversations' | 'members';
     onback: () => void;
-    /** Called when the Documents tab finds the project gone (404). */
     onunavailable: () => void;
   } = $props();
 
@@ -79,7 +76,6 @@
     return (Array.from(name.trim())[0] ?? '?').toLocaleUpperCase($i18n.locale);
   }
 
-  /** Open a tab from inside a panel and move focus to its tab button. */
   async function selectTab(tab: Tab) {
     activeTab = tab;
     await tick();
@@ -90,7 +86,6 @@
   let removing = $state<AdminProjectMember | null>(null);
   let memberNotice = $state('');
 
-  // Load the admin member list the first time the Members tab opens.
   $effect(() => {
     if (activeTab === 'members' && membersAdmin && !membersAdmin.loaded && !membersAdmin.loading)
       void membersAdmin.reload();
@@ -164,7 +159,6 @@
   }
 </script>
 
-<!-- Name cell: initial avatar, name ("you" on the current user's row), email below. -->
 {#snippet memberCell(id: string, name: string, email: string | null | undefined)}
   <span class="user-cell"
     ><span class="avatar" aria-hidden="true">{initial(name)}</span><span class="user-text"
@@ -279,7 +273,6 @@
           {/if}
         </div>
         {#if page.latest.length}
-          <!-- The same table as the Documents tab, as a short preview. -->
           <div class="latest">
             <DocumentsTable
               items={page.latest}
@@ -534,7 +527,6 @@
     max-width: 1200px;
     margin: 0 auto;
     padding: 24px;
-    /* Status dots: same tones as the documents table (DocumentsTable.svelte). */
     --status-pending: var(--muted);
     --status-running: #85b7eb;
     --status-ready: #97c459;
@@ -590,7 +582,6 @@
     margin-left: auto;
     align-self: center;
     padding: 6px 14px;
-    /* White button like the other project page actions (mockup 2026-12-12). */
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--surface);
@@ -677,7 +668,6 @@
     font-size: 13px;
   }
   /* A failed count above zero stands out so it is not read as a ready document. */
-  /* Each card's border takes its status dot colour. */
   .counts li[data-status='pending'] {
     border-color: var(--status-pending);
   }
@@ -693,7 +683,6 @@
   .counts li.alert strong {
     color: var(--error);
   }
-  /* Status dots match the documents table (DocumentsTable.svelte). */
   .status {
     display: flex;
     align-items: center;
@@ -715,7 +704,6 @@
   [data-status='failed'] .dot {
     background: var(--status-failed);
   }
-  /* "Latest documents" heading with the link to the Documents tab on the right. */
   .section-head {
     display: flex;
     align-items: center;
@@ -734,7 +722,6 @@
   .latest {
     display: flex;
   }
-  /* My conversations tab: toolbar, bordered list and empty state (mockup 2026-12-11). */
   .conversation-tools {
     display: flex;
     align-items: center;
@@ -903,7 +890,6 @@
     clip: rect(0 0 0 0);
     white-space: nowrap;
   }
-  /* Members tables: framed like the admin Users table (mockup 2026-12-12). */
   .members-frame {
     border: 1px solid var(--border);
     border-radius: 4px;
@@ -1006,7 +992,6 @@
   :global([data-theme='dark']) .account.active {
     color: #86efac;
   }
-  /* Icon-only remove, like the admin Projects row actions. */
   .row-actions .icon-action {
     display: inline-grid;
     place-items: center;
@@ -1037,11 +1022,6 @@
     clip: rect(0 0 0 0);
     white-space: nowrap;
   }
-  /*
-   * Page actions (new chat, add members): the colours and text style of "Add document"
-   * on the Documents page (DocumentsView.svelte `.primary`); sizes stay as they were.
-   * "All documents" keeps the plain surface button.
-   */
   .new-chat,
   .secondary:not(.all-documents),
   .member-tools .add {

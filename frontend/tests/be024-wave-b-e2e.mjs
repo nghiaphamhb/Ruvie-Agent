@@ -76,7 +76,6 @@ const questions = {
 };
 let browser;
 const errors = [];
-// Chat and history responses received by the member; none may leak a URI or an email.
 const memberBodies = [];
 let checks = 0;
 try {
@@ -111,7 +110,6 @@ try {
     return page;
   }
 
-  /** Send one question; return the /chat response status and the open conversation id. */
   async function ask(page, question) {
     // Sending waits for the model catalog: the picker is disabled until it loads.
     await page.getByRole('button', { name: 'Chọn model', exact: true }).waitFor();
@@ -150,7 +148,6 @@ try {
   const historyRows = (page) =>
     page.locator('.view-panel:not([hidden]) .history-page .history-row');
 
-  // 1. Beta asks a general question: no chip, company library only (checked by Python).
   const member = await login('beta@example.test', { capture: true });
   const general = await ask(member, questions.general);
   assert.equal(general.status, 200);
@@ -159,7 +156,6 @@ try {
   checks++;
   console.log(`step ${checks} ok`);
 
-  // 2. Beta starts a chat from the project page; the chip stays after the first answer.
   await member.goto(`${origin}/?view=project&project=${project.id}`);
   await member.locator('#project-heading', { hasText: project.name }).waitFor();
   await member.getByRole('button', { name: t['projectPage.newChat'], exact: true }).click();
@@ -174,13 +170,11 @@ try {
   checks++;
   console.log(`step ${checks} ok`);
 
-  // 3. History: the project row carries a label; the filter keeps only that conversation.
   await member.getByRole('button', { name: t['workspace.conversationMenu'], exact: true }).click();
   await historyRows(member).nth(1).waitFor();
   assert.equal(await historyRows(member).count(), 2);
   const labelled = historyRows(member).filter({ hasText: questions.project });
   assert.equal(await labelled.locator('.project-name').textContent(), project.name);
-  // A general conversation is labelled with the company library, not left blank.
   assert.equal(
     await historyRows(member)
       .filter({ hasText: questions.general })
@@ -204,7 +198,6 @@ try {
   checks++;
   console.log(`step ${checks} ok`);
 
-  // 4. The project's "My conversations" tab lists the chat and opens it with the chip.
   await member.goto(`${origin}/?view=project&project=${project.id}`);
   await member.getByRole('tab', { name: t['projectPage.tabs.conversations'], exact: true }).click();
   const link = member.locator('.conversation-link', { hasText: questions.project });
@@ -216,7 +209,6 @@ try {
   checks++;
   console.log(`step ${checks} ok`);
 
-  // 5. The admin chats in the same project, then archives it through the API.
   const admin = await login('alpha@example.test');
   await admin.goto(`${origin}/?view=project&project=${project.id}`);
   await admin.locator('#project-heading', { hasText: project.name }).waitFor();
@@ -227,7 +219,6 @@ try {
   checks++;
   console.log(`step ${checks} ok`);
 
-  // 6. The admin reopens the conversation: locked at once with the "archived" reason.
   await admin.goto(`${origin}/?conversation=${adminChat.id}`);
   await readOnly(admin).filter({ hasText: t['chat.readOnly.archived'] }).waitFor();
   await admin.locator('#question').fill('Thử gửi');
@@ -235,7 +226,6 @@ try {
   checks++;
   console.log(`step ${checks} ok`);
 
-  // 7. The member is refused on send (403): the text stays, no turn is added, sending locks.
   await member.goto(`${origin}/?conversation=${projectChat.id}`);
   await member.getByText(questions.project, { exact: true }).first().waitFor();
   const refused = await ask(member, questions.refused);
@@ -247,7 +237,6 @@ try {
   checks++;
   console.log(`step ${checks} ok`);
 
-  // 8. Purge needs the exact code; afterwards the project chat leaves the member's History.
   const purge = `/admin/projects/${project.id}/purge`;
   assert.equal(await adminPost(admin, purge, { confirm_code: 'BETA' }), 422);
   assert.equal(await adminPost(admin, purge, { confirm_code: project.code }), 202);
@@ -261,7 +250,6 @@ try {
   checks++;
   console.log(`step ${checks} ok`);
 
-  // No chat or history response sent to the member contains a URI or an email.
   assert.ok(memberBodies.length >= 8, `captured ${memberBodies.length} member responses`);
   for (const { path: source, body } of memberBodies) {
     assert.ok(!body.includes('@example.test'), `${source} exposes an email`);

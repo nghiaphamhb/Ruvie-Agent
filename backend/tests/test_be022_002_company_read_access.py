@@ -5,7 +5,6 @@ from sqlalchemy import select, text
 
 import test_f005_007_e2e as fixtures
 from test_be022_001_company_document_scope import insert_chunk, insert_document, insert_job
-from ruvie.models import AuditEvent
 from ruvie.services.documents.access import DocumentAccessService
 from ruvie.services.documents.retrieval import AuthorizedRetrievalService
 
@@ -68,36 +67,25 @@ class CompanyReadAccessTests(unittest.TestCase):
             db.commit()
             self.assertFalse(DocumentAccessService.can_read_document(db, "alpha", "alpha-doc"))
 
-    def test_retrieval_returns_company_chunks_and_audits_without_project(self):
+    def test_retrieval_returns_company_chunks_without_project(self):
         with self.factory() as db:
             hits = AuthorizedRetrievalService(db).retrieve("beta", QUERY)
             self.assertEqual([hit.chunk_id for hit in hits], ["company-chunk"])
-            audit = db.scalar(select(AuditEvent).where(AuditEvent.actor_user_id == "beta"))
-            self.assertEqual((audit.outcome, audit.resource_id, audit.project_id),
-                             ("allow", "company-doc", None))
             self.assertNotIn("blob://", repr(hits))
 
     def test_retrieval_denies_deactivated_user(self):
         self.deactivate("beta")
         with self.factory() as db:
             self.assertEqual(AuthorizedRetrievalService(db).retrieve("beta", QUERY), [])
-            audit = db.scalar(select(AuditEvent).where(AuditEvent.actor_user_id == "beta"))
-            self.assertEqual(audit.outcome, "deny")
 
-    def test_retrieve_document_audits_company_document_without_project(self):
+    def test_retrieval_checks_company_document_access_without_project(self):
         with self.factory() as db:
             hits = AuthorizedRetrievalService(db).retrieve("beta", QUERY)
             db.commit()
             self.assertEqual([hit.document_id for hit in hits], ["company-doc"])
-            audit = db.scalar(select(AuditEvent).where(AuditEvent.actor_user_id == "beta"))
-            self.assertEqual((audit.outcome, audit.project_id), ("allow", None))
         self.deactivate("beta")
         with self.factory() as db:
             self.assertEqual(AuthorizedRetrievalService(db).retrieve("beta", QUERY), [])
-            denied = db.scalar(select(AuditEvent).where(
-                AuditEvent.actor_user_id == "beta", AuditEvent.outcome == "deny"))
-            self.assertIsNone(denied.project_id)
-            self.assertNotEqual(denied.resource_id, "company-doc")
 
 
 if __name__ == "__main__":

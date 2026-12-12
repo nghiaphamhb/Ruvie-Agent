@@ -4,9 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
-// Admin → Users table: framed table, avatar with email under the name, "you" on the
-// actor's row, role and status icons, and green "Online" text without a dot.
-
 const account = (overrides = {}) => ({
   id: 'u1',
   email: 'nghia@example.test',
@@ -96,11 +93,9 @@ test('users table shows avatars, emails, role and status icons in each locale', 
           props: { state: adminState(users, presence), actorUserId: 'admin', active: false },
         }).body;
 
-        // Framed table; the email column is gone because the email sits under the name.
         assert.match(html, /class="table-scroll[^"]*"/);
         assert.doesNotMatch(html, new RegExp(`<th scope="col"[^>]*>${text('auth.email')}<`));
         assert.equal([...html.matchAll(/<th scope="col"/g)].length, 6);
-        // Avatar initial, name and email in one cell; "you" only on the actor's row.
         assert.deepEqual(
           [...html.matchAll(/class="avatar[^"]*" aria-hidden="true">([^<]*)</g)].map((m) => m[1]),
           ['C', 'N', 'É'],
@@ -111,13 +106,10 @@ test('users table shows avatars, emails, role and status icons in each locale', 
         );
         assert.equal([...html.matchAll(/class="you[^"]*"/g)].length, 1);
         assert.ok(html.includes(` (${text('admin.you')})`));
-        // Role icons: one administrator shield, users get the person icon.
         assert.equal([...html.matchAll(/class="with-icon[^"]*admin-role/g)].length, 1);
-        // Status icons and colours: two active, one locked; no presence dots remain.
         assert.equal([...html.matchAll(/class="with-icon status[^"]*active/g)].length, 2);
         assert.equal([...html.matchAll(/class="with-icon status[^"]*locked/g)].length, 1);
         assert.ok(html.includes(text('admin.locked')));
-        // "Online" is marked for green text; the other rows show plain relative time.
         assert.equal([...html.matchAll(/class="presence[^"]*online/g)].length, 1);
         assert.ok(html.includes(text('admin.online')));
       });

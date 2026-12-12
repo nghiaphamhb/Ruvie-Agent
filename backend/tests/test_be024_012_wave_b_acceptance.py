@@ -2,7 +2,7 @@
 
 AC-10: chat and history responses leak no storage, provider data or email.
 AC-09: purge after real project chats removes documents, jobs, chunks and conversations,
-queues blobs for the worker, keeps the project row and the audit trail.
+queues blobs for the worker and keeps the project row.
 """
 import json
 from pathlib import Path
@@ -69,8 +69,6 @@ class WaveBAcceptanceTests(unittest.TestCase):
         self.alpha = self.headers("alpha@example.test")
         self.chief = self.headers("chief@example.test")
 
-    # ----- helpers -----------------------------------------------------------
-
     def headers(self, email):
         csrf, token = self.fixture._login(email)
         self.client.cookies.clear()
@@ -119,14 +117,13 @@ class WaveBAcceptanceTests(unittest.TestCase):
                 for label, response in responses.items():
                     with self.subTest(route=label):
                         self.assert_clean(response)
-                # The conversation names its project and cites only that project's document.
                 self.assertEqual(detail.json()["conversation"]["project"]["id"], project)
                 cited = {c["document_id"] for turn in detail.json()["turns"] for c in turn["citations"]}
                 self.assertEqual(cited, {document})
 
     # ----- AC-09 -------------------------------------------------------------
 
-    def test_purge_after_real_chats_removes_project_data_and_keeps_the_audit(self):
+    def test_purge_after_real_chats_removes_data_and_keeps_project_row(self):
         member_chat = accepted(self.chat(self.alpha, project_id="project-alpha"))["conversation_id"]
         admin_chat = accepted(self.chat(self.chief, project_id="project-alpha"))["conversation_id"]
         general_chat = accepted(self.chat(self.alpha))["conversation_id"]
@@ -144,7 +141,6 @@ class WaveBAcceptanceTests(unittest.TestCase):
         self.assertEqual(self.count("SELECT count(*) FROM chat_conversations WHERE project_id = 'project-alpha'"), 2)
         self.assertEqual(self.client.post(purge, headers=self.chief, json={"confirm_code": "alpha"}).status_code, 202)
 
-        # Conversations of the project and every row under them are gone; others stay.
         remaining = self.count("SELECT string_agg(id, ',' ORDER BY id) FROM chat_conversations")
         self.assertEqual(set(remaining.split(",")), {general_chat, beta_chat})
         for gone in (member_chat, admin_chat):
@@ -152,14 +148,12 @@ class WaveBAcceptanceTests(unittest.TestCase):
                 with self.subTest(conversation=gone, table=table):
                     self.assertEqual(self.count(f"SELECT count(*) FROM {table} WHERE conversation_id = :c", c=gone), 0)
             self.assertEqual(self.client.get(f"/conversations/{gone}", headers=self.alpha).status_code, 404)
-        # Documents, jobs and chunks of the project are gone; the row stays, marked deleted.
         self.assertEqual(self.count("SELECT count(*) FROM documents WHERE project_id = 'project-alpha'"), 0)
         self.assertEqual(self.count("SELECT count(*) FROM ingestion_jobs WHERE document_id = :d", d=self.alpha_doc), 0)
         self.assertEqual(self.count("SELECT count(*) FROM document_chunks WHERE document_id = :d", d=self.alpha_doc), 0)
         self.assertEqual(self.count("SELECT count(*) FROM memberships WHERE project_id = 'project-alpha'"), 0)
         self.assertEqual(self.count("SELECT deleted_at IS NOT NULL AND archived_at IS NOT NULL "
                                     "FROM projects WHERE id = 'project-alpha'"), True)
-        # The blob is queued, and the worker removes the file.
         self.assertEqual(self.count("SELECT count(*) FROM blob_deletions WHERE blob_uri = :u", u=uri), 1)
         while True:
             with self.factory() as db:
@@ -167,13 +161,6 @@ class WaveBAcceptanceTests(unittest.TestCase):
                     break
         self.assertFalse(blob_path(uri).exists())
         self.assertEqual(self.count("SELECT count(*) FROM blob_deletions"), 0)
-        # The audit trail is intact: earlier upload and retrieval events stay next to archive and purge.
-        actions = self.count(
-            "SELECT string_agg(DISTINCT action, ',' ORDER BY action) FROM audit_events WHERE project_id = 'project-alpha'")
-        self.assertEqual(actions, "document.retrieve,document.upload,project.archive,project.purge")
-        self.assertEqual(self.count("SELECT reason FROM audit_events WHERE action = 'project.purge'"),
-                         "purged_documents_1_conversations_2")
-        # Project beta is untouched.
         self.assertEqual(self.count("SELECT count(*) FROM documents WHERE id = :d", d=self.beta_doc), 1)
 
 

@@ -55,7 +55,6 @@ await new Promise((resolve) =>
 const origin = `http://127.0.0.1:${server.address().port}`;
 const title = 'BE022 Sổ tay công ty';
 const secretText = 'BE022_HANDBOOK_SECRET: badges are collected at the front desk.';
-// Private values that no library response may contain.
 const forbidden = [
   'blob',
   'file://',
@@ -103,10 +102,8 @@ try {
   const rows = (page) => library(page).locator('tbody tr');
   const rowStatus = (page) => rows(page).first().locator('.status').getAttribute('data-status');
 
-  // Admin uploads one TXT file through the real dialog.
   const admin = await login('alpha@example.test');
   await library(admin).locator('.empty').waitFor();
-  // The empty library shows the action in the header and in the empty-state hint.
   const add = library(admin).getByRole('button', {
     name: catalog['documents.addDocument'],
     exact: true,
@@ -156,7 +153,6 @@ try {
     .waitFor({ state: 'attached' });
   checks++;
 
-  // Search and status filter run against the real list API.
   const search = library(admin).getByRole('searchbox');
   await search.fill('sổ tay');
   await admin.waitForResponse((r) => new URL(r.url()).searchParams.get('query') === 'sổ tay');
@@ -165,7 +161,6 @@ try {
   await library(admin).locator('.empty').waitFor();
   await search.fill('');
   await library(admin).getByText(title, { exact: true }).waitFor();
-  // The status filter is a menu in the Status column header; its button shows the choice.
   async function chooseStatus(current, status) {
     await library(admin).getByRole('button', { name: current, exact: true }).click();
     await admin
@@ -180,7 +175,6 @@ try {
   assert.equal(await rows(admin).count(), 1);
   checks++;
 
-  // A regular user reads the library but cannot upload.
   const reader = await login('beta@example.test');
   await library(reader).getByText(title, { exact: true }).waitFor();
   assert.equal(await rowStatus(reader), 'ready');
@@ -222,7 +216,6 @@ try {
   libraryBodies.push({ path: 'reader-list', body: readerApi.list.body });
   checks++;
 
-  // No library response leaks storage, project, email, embedding or file content.
   assert.ok(libraryBodies.length >= 4, `captured ${libraryBodies.length} library responses`);
   for (const { path: source, body } of libraryBodies) {
     for (const value of forbidden) assert.ok(!body.includes(value), `${source} contains ${value}`);

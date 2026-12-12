@@ -10,7 +10,6 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 
 const require = createRequire(import.meta.url);
 
-// Resolve Playwright module
 let playwrightModule = process.env.RUVIE_PLAYWRIGHT_PATH;
 if (!playwrightModule) {
   try {
@@ -42,7 +41,6 @@ let browser;
 let checks = 0;
 
 try {
-  // 1. Start programmatic Vite server on random loopback port
   viteServer = await createViteServer({
     root: frontendRoot,
     configFile: false,
@@ -99,7 +97,6 @@ try {
   const port = viteServer.httpServer.address().port;
   const testUrl = `http://127.0.0.1:${port}/__f016_test`;
 
-  // 2. Launch browser
   try {
     browser = await chromium.launch({
       executablePath: browserExecutable || undefined,
@@ -128,10 +125,8 @@ try {
   await page.goto(testUrl);
   await page.waitForSelector('.model-policy-editor');
 
-  // Verify harness bridge is mounted
   await page.waitForFunction(() => typeof window.__f016Harness !== 'undefined');
 
-  // Initial state check: no initial callback fired on mount
   let callbacks = await page.evaluate(() => window.__f016Harness.getCallbacks());
   assert.equal(callbacks.length, 0, 'No callbacks must be fired on initial mount');
   checks++;
@@ -156,16 +151,6 @@ try {
   );
   checks++;
 
-  // -------------------------------------------------------------
-  // Test 1: Checkbox emits correct draft array; radio only picks allowed model
-  // -------------------------------------------------------------
-  // Current models:
-  // 0: meta-llama/llama-3-8b (allowed, default)
-  // 1: openai/gpt-4o (not allowed)
-  // 2: anthropic/claude-3-opus (unavailable, not allowed)
-  // 3: mistralai/mistral-large-2407 (not allowed)
-
-  // Allow GPT-4o
   const gptCheckbox = page.locator('#f016-editor-allow-1');
   assert.equal(await gptCheckbox.isChecked(), false);
   await gptCheckbox.check();
@@ -176,7 +161,6 @@ try {
   assert.equal(callbacks[0].defaultModelId, 'meta-llama/llama-3-8b');
   checks++;
 
-  // Now select GPT-4o as default
   const gptRadio = page.locator('#f016-editor-default-1');
   assert.equal(await gptRadio.isEnabled(), true);
   await page.evaluate(() => window.__f016Harness.setAutoApply(false));
@@ -202,15 +186,10 @@ try {
   assert.equal(callbacks[1].defaultModelId, 'openai/gpt-4o');
   checks++;
 
-  // Mistral Large is not allowed, so its radio must be disabled
   const mistralRadio = page.locator('#f016-editor-default-3');
   assert.equal(await mistralRadio.isDisabled(), true);
   checks++;
 
-  // -------------------------------------------------------------
-  // Test 2: Unallowing default model emits defaultModelId: null
-  // -------------------------------------------------------------
-  // GPT-4o is currently default and allowed. Uncheck GPT-4o allow checkbox.
   await gptCheckbox.uncheck();
 
   callbacks = await page.evaluate(() => window.__f016Harness.getCallbacks());
@@ -223,10 +202,6 @@ try {
   assert.deepEqual(callbacks[2].allowedModelIds, ['meta-llama/llama-3-8b']);
   checks++;
 
-  // -------------------------------------------------------------
-  // Test 3: Unavailable model cannot be allowed or made default; but if allowed, can be unallowed
-  // -------------------------------------------------------------
-  // Claude 3 Opus is available: false, and currently not allowed.
   const claudeCheckbox = page.locator('#f016-editor-allow-2');
   const claudeRadio = page.locator('#f016-editor-default-2');
   assert.equal(
@@ -237,7 +212,6 @@ try {
   assert.equal(await claudeRadio.isDisabled(), true, 'Unavailable model cannot be set as default');
   checks++;
 
-  // If Claude was already allowed by parent:
   await page.evaluate(() => {
     window.__f016Harness.clearCallbacks();
     window.__f016Harness.setProps({
@@ -246,7 +220,6 @@ try {
     });
   });
 
-  // Verify parent update reflected without triggering callback
   callbacks = await page.evaluate(() => window.__f016Harness.getCallbacks());
   assert.equal(callbacks.length, 0, 'Updating props from parent must not fire callback');
   assert.equal(await claudeCheckbox.isChecked(), true);
@@ -258,37 +231,29 @@ try {
   assert.equal(await claudeRadio.isDisabled(), true, 'Unavailable model still cannot be default');
   checks++;
 
-  // Uncheck Claude
   await claudeCheckbox.uncheck();
   callbacks = await page.evaluate(() => window.__f016Harness.getCallbacks());
   assert.equal(callbacks.length, 1);
   assert.deepEqual(callbacks[0].allowedModelIds, ['meta-llama/llama-3-8b']);
   checks++;
 
-  // -------------------------------------------------------------
-  // Test 4: Search by ID and name; no-matches display; search does not lose selections
-  // -------------------------------------------------------------
   const searchInput = page.locator('#f016-editor-search');
 
-  // Search by name "Mistral"
   await searchInput.fill('Mistral');
   assert.equal(await page.locator('.model-item').count(), 1);
   assert.match(await page.locator('.model-name').textContent(), /Mistral Large 2/);
   checks++;
 
-  // Search by ID "openai"
   await searchInput.fill('openai');
   assert.equal(await page.locator('.model-item').count(), 1);
   assert.match(await page.locator('.model-id').textContent(), /openai\/gpt-4o/);
   checks++;
 
-  // Search no matches
   await searchInput.fill('nonexistent-model-xyz');
   assert.equal(await page.locator('.model-item').count(), 0);
   assert.equal(await page.locator('#f016-editor-no-matches').isVisible(), true);
   checks++;
 
-  // Clear search: check that previously allowed model (meta-llama/llama-3-8b) is still allowed
   await searchInput.fill('');
   assert.equal(await page.locator('.model-item').count(), 4);
   const llamaCheckbox = page.locator('#f016-editor-allow-0');
@@ -299,8 +264,6 @@ try {
   );
   checks++;
 
-  // -------------------------------------------------------------
-  // Bulk selection follows the filter and preserves selections outside it.
   const bulk = page.locator('#f016-editor-allow-all');
   assert.equal(await bulk.count(), 1, 'Table header must have a bulk checkbox');
   assert.equal(await bulk.evaluate((input) => input.indeterminate), true);
@@ -341,8 +304,6 @@ try {
   );
   checks++;
 
-  // Test 5: Disabled prop locks all controls and blocks callbacks
-  // -------------------------------------------------------------
   await page.evaluate(() => {
     window.__f016Harness.clearCallbacks();
     window.__f016Harness.setProps({ disabled: true });
@@ -354,23 +315,17 @@ try {
   const llamaRadio = page.locator('#f016-editor-default-0');
   assert.equal(await llamaRadio.isDisabled(), true);
 
-  // Attempt click while disabled
   await llamaCheckbox.click({ force: true });
   callbacks = await page.evaluate(() => window.__f016Harness.getCallbacks());
   assert.equal(callbacks.length, 0, 'No callback should fire when component is disabled');
   checks++;
 
-  // Re-enable
   await page.evaluate(() => {
     window.__f016Harness.setProps({ disabled: false });
   });
   assert.equal(await llamaCheckbox.isEnabled(), true);
   checks++;
 
-  // -------------------------------------------------------------
-  // Test 6: Keyboard navigation & Accessible labels
-  // -------------------------------------------------------------
-  // Focus search input, press Tab to move to allow checkbox, Space to toggle
   await searchInput.focus();
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'f016-editor-allow-all');
@@ -381,7 +336,6 @@ try {
     'Tab navigates through the header checkbox to first model checkbox',
   );
 
-  // Press Space to uncheck llama
   await page.evaluate(() => window.__f016Harness.clearCallbacks());
   await page.keyboard.press('Space');
   callbacks = await page.evaluate(() => window.__f016Harness.getCallbacks());
@@ -389,16 +343,12 @@ try {
   assert.deepEqual(callbacks[0].allowedModelIds, []);
   checks++;
 
-  // Press Space again to re-check
   await page.keyboard.press('Space');
   callbacks = await page.evaluate(() => window.__f016Harness.getCallbacks());
   assert.equal(callbacks.length, 2);
   assert.deepEqual(callbacks[1].allowedModelIds, ['meta-llama/llama-3-8b']);
   checks++;
 
-  // -------------------------------------------------------------
-  // Test 7: Viewport 360px without horizontal overflow
-  // -------------------------------------------------------------
   await page.setViewportSize({ width: 360, height: 640 });
   const mobileMetrics = await page
     .locator('.model-item')
@@ -424,23 +374,17 @@ try {
   assert.equal(hasHorizontalScroll, false, '360px viewport must not have horizontal overflow');
   checks++;
 
-  // -------------------------------------------------------------
-  // Test 8: Theme and Locales (vi-VN, en-US, ru-RU)
-  // -------------------------------------------------------------
-  // Light theme
   await page.evaluate(() => {
     document.querySelector('.workspace-shell').setAttribute('data-theme', 'light');
   });
   assert.equal(await page.locator('.workspace-shell').getAttribute('data-theme'), 'light');
 
-  // Dark theme
   await page.evaluate(() => {
     document.querySelector('.workspace-shell').setAttribute('data-theme', 'dark');
   });
   assert.equal(await page.locator('.workspace-shell').getAttribute('data-theme'), 'dark');
   checks++;
 
-  // Test en-US labels
   const enLabels = {
     heading: 'Model Policy',
     search: 'Search models',
@@ -456,7 +400,6 @@ try {
   assert.match(await page.locator('.search-label').textContent(), /Search models/);
   checks++;
 
-  // Test ru-RU labels
   const ruLabels = {
     heading: 'Политика моделей',
     search: 'Поиск моделей',
@@ -472,8 +415,6 @@ try {
   assert.match(await page.locator('.search-label').textContent(), /Поиск моделей/);
   checks++;
 
-  // -------------------------------------------------------------
-  // The full filtered catalog scrolls inside a bounded table with a sticky header.
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() =>
     window.__f016Harness.setProps({
@@ -508,8 +449,6 @@ try {
   );
   checks++;
 
-  // Test 9: Zero browser console or page errors
-  // -------------------------------------------------------------
   assert.deepEqual(pageErrors, [], `No page errors expected, got: ${pageErrors.join(', ')}`);
   assert.deepEqual(
     consoleErrors,

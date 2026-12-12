@@ -51,7 +51,6 @@ export function createChatState(options: {
     listError = $state(false),
     olderCursor = $state<string | null>(null),
     listCursor = $state<string | null>(null);
-  // Project of the open (or about to be created) conversation, shown as a chip.
   let project = $state<ConversationProject | null>(null),
     readOnly = $state<ChatReadOnlyReason | null>(null);
   let listRequest: AbortController | null = null;
@@ -446,7 +445,6 @@ export function createChatState(options: {
     turns = [];
     draft = '';
   }
-  /** Prepare an empty chat whose first question creates a conversation in `target`. */
   function startInProject(target: { id: string; name: string }) {
     reset();
     project = { id: target.id, name: target.name, archived: false };

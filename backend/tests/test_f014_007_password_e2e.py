@@ -13,7 +13,7 @@ import uvicorn
 from sqlalchemy import select
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, AuthSession, Membership, User
+from ruvie.models import AuthSession, Membership, User
 from ruvie.services.auth import hash_password, verify_password
 
 CURRENT = " current-password-123 "
@@ -122,14 +122,6 @@ class PasswordChangeEndToEndTests(unittest.TestCase):
                 self.assertEqual(list(db.execute(select(Membership.__table__))), memberships)
                 self.assertEqual(db.query(AuthSession).filter_by(user_id=actor.id).count(), 2)
                 self.assertEqual(db.query(AuthSession).filter_by(user_id=other.id).count(), 1)
-                events = list(db.scalars(select(AuditEvent).where(
-                    AuditEvent.action == "account.password_change", AuditEvent.resource_id == actor.id,
-                )))
-                self.assertEqual(len(events), 1)
-                self.assertEqual(events[0].actor_user_id, actor.id)
-                self.assertEqual(events[0].reason, "self_service")
-                self.assertNotIn(CURRENT, events[0].reason)
-                self.assertNotIn(NEW, events[0].reason)
             print(result.stdout.strip())
         finally:
             server.should_exit = True

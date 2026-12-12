@@ -102,8 +102,6 @@ class ConversationProjectPostgresTests(unittest.TestCase):
         self.client.cookies.clear()
         self.admin = {"Origin": ORIGIN, "X-CSRF-Token": csrf, "Cookie": "ruvie_session=" + token}
 
-    # ----- helpers -----------------------------------------------------------
-
     def execute(self, sql, **values):
         with self.factory() as db:
             db.execute(text(sql), values)
@@ -168,8 +166,6 @@ class ConversationProjectPostgresTests(unittest.TestCase):
     def create(self, code, name):
         return self.client.post("/admin/projects", headers=self.admin, json={"code": code, "name": name})
 
-    # ----- schema --------------------------------------------------------------
-
     def test_database_rejects_unknown_project_and_project_row_deletes(self):
         with self.assertRaisesRegex(IntegrityError, "fk_chat_conversations_project_id"):
             self.execute("INSERT INTO chat_conversations (id, owner_user_id, title, project_id) "
@@ -211,8 +207,6 @@ class ConversationProjectPostgresTests(unittest.TestCase):
             command.upgrade(self.config, "head")
         self.assertEqual(self.count("SELECT count(*) FROM projects"), 3)
 
-    # ----- purge ---------------------------------------------------------------
-
     def test_purge_deletes_only_the_project_conversations_and_their_rows(self):
         self.seed_conversation("alpha-chat", "alpha", "project-alpha")
         self.seed_conversation("beta-in-alpha", "beta", "project-alpha")
@@ -226,8 +220,6 @@ class ConversationProjectPostgresTests(unittest.TestCase):
             self.assertEqual(set(self.child_rows(gone).values()), {0}, gone)
         for kept in ("general", "beta-chat"):
             self.assertEqual(set(self.child_rows(kept).values()), {1}, kept)
-        reason = self.count("SELECT reason FROM audit_events WHERE action = 'project.purge'")
-        self.assertEqual(reason, "purged_documents_0_conversations_2")
 
     def test_running_generation_stops_writing_after_purge(self):
         with self.factory() as db:
@@ -242,8 +234,6 @@ class ConversationProjectPostgresTests(unittest.TestCase):
                                                       state="completed")
         self.assertFalse(written)
         self.assertEqual(self.count("SELECT count(*) FROM chat_generation_attempts"), 0)
-
-    # ----- project names -------------------------------------------------------
 
     def test_purged_project_frees_its_name_but_not_its_code(self):
         self.assertEqual(self.create("alpha-2", "Alpha project").json()["detail"]["code"], "project_name_taken")

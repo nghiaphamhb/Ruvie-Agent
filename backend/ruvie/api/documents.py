@@ -58,7 +58,6 @@ class CompanyDocumentsRoute(SafeRoute):
 router = APIRouter(prefix="/documents", tags=["documents"], route_class=SafeRoute)
 library_router = APIRouter(tags=["company-documents"], route_class=CompanyDocumentsRoute)
 
-# Sent on every content response, success or error.
 _CONTENT_HEADERS = {
     "Cache-Control": "private, no-store",
     "X-Content-Type-Options": "nosniff",
@@ -79,7 +78,7 @@ def get_document_content(
     Missing and unreadable documents give the same 404; the storage URI is never sent.
     """
     try:
-        content = DocumentContentService(session, blob_store).read(user_id, document_id, download=download)
+        content = DocumentContentService(session, blob_store).read(user_id, document_id)
     except DocumentContentUnavailable:
         return JSONResponse(status_code=503, content={"detail": {"code": "service_unavailable"}},
                             headers=_CONTENT_HEADERS)

@@ -32,14 +32,12 @@
 
   const selectedProjectId = $derived(selected.type === 'project' ? selected.projectId : null);
 
-  /** Name of the choice, used in the accessible label; "All" when nothing is filtered. */
   const selectedName = $derived.by(() => {
     if (selected.type === 'all') return $i18n.t('history.filter.all');
     if (selected.type === 'company') return $i18n.t('documents.libraries.company');
     return projects.find((project) => project.id === selectedProjectId)?.name ?? chosenName;
   });
 
-  /** The heading shows the column name until a filter is chosen, then the choice. */
   const heading = $derived(
     selected.type === 'all' ? $i18n.t('history.columns.project') : selectedName,
   );
@@ -53,7 +51,6 @@
     position = { left: rect.left, top: rect.bottom + 4 };
     menu.showPopover();
     await tick();
-    // Start at the heading, but keep the menu inside the window.
     position = {
       left: Math.max(8, Math.min(rect.left, innerWidth - menu.offsetWidth - 8)),
       top: rect.bottom + 4,
@@ -73,7 +70,6 @@
     if (!isSelected(filter)) onchange(filter);
   }
 
-  /** Arrow, Home and End keys move between options; Escape closes the menu. */
   function menuKey(event: KeyboardEvent) {
     const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button')];
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -165,7 +161,6 @@
 </div>
 
 <style>
-  /* A plain column heading with a chevron, like the Users table column filters. */
   .column-filter {
     display: inline-flex;
     align-items: center;

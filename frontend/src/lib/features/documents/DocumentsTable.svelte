@@ -40,9 +40,7 @@
     /** Extra line under the empty-library message; never shown for a filtered empty result. */
     emptyHint?: string;
     showLibrary?: boolean;
-    /** Library column header, such as a filter menu; the plain column name otherwise. */
     libraryHeader?: Snippet;
-    /** Status column header, such as a filter menu; the plain column name otherwise. */
     statusHeader?: Snippet;
     /**
      * Keep the header row when no row matches, so filters in the header can still be
@@ -98,7 +96,6 @@
     {#if loading || loadingMore}{$i18n.t('documents.loading')}{/if}
   </p>
   {#if showTable || showEmpty}
-    <!-- Only the rows scroll: the header row sticks to the top of this frame. -->
     <div class="frame" class:compact>
       <div class="scroll">
         {#if showTable}
@@ -196,7 +193,6 @@
     </div>
   {/if}
   {#if items.length && !compact}
-    <!-- Below the frame, not part of the table. -->
     <div class="footer">
       <span>{$i18n.t('documents.shownCount', { count: items.length })}</span>
       {#if hasMore}
@@ -221,7 +217,6 @@
     --status-running: #85b7eb;
     --status-ready: #97c459;
     --status-failed: var(--error);
-    /* Fill the space the view gives, so only the frame below scrolls. */
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -242,7 +237,6 @@
   .frame.compact {
     min-height: 0;
   }
-  /* Same thin scrollbar as the sidebar. */
   .scroll {
     flex: 1;
     min-height: 0;
@@ -309,7 +303,6 @@
     flex: none;
     color: var(--muted);
   }
-  /* Long titles end with an ellipsis; the full title is in the tooltip. */
   .title-text {
     min-width: 0;
     overflow: hidden;
@@ -350,7 +343,6 @@
   .status[data-status='failed'] .dot {
     background: var(--status-failed);
   }
-  /* Indented to line up with the status text after the dot. */
   .error-code {
     display: block;
     padding-left: calc(8px + 0.5rem);

@@ -11,7 +11,7 @@ from uuid import uuid4
 from sqlalchemy import func, select, text
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, Document, IngestionJob, Project, User
+from ruvie.models import Document, IngestionJob, Project, User
 from ruvie.services.accounts import AdminAccountService
 from ruvie.services.documents.upload import (
     DocumentUploadRequest,
@@ -68,8 +68,6 @@ class ProjectUploadLifecyclePostgresTests(unittest.TestCase):
         with self.factory() as db:
             for model in (Document, IngestionJob):
                 self.assertEqual(db.scalar(select(func.count()).select_from(model)), 0, model.__name__)
-            self.assertEqual(db.scalar(select(func.count()).select_from(AuditEvent).where(
-                AuditEvent.action == "document.upload")), 0)
         self.assertEqual(self.blob_paths(), set())
 
     def test_archived_project_rejects_upload_without_data(self):
@@ -116,8 +114,6 @@ class ProjectUploadLifecyclePostgresTests(unittest.TestCase):
             self.assertEqual((document.scope, document.project_id), ("project", "lifecycle-project"))
             job = db.scalars(select(IngestionJob)).one()
             self.assertEqual((job.document_id, job.state.value), (view.document_id, "pending"))
-            audit = db.scalars(select(AuditEvent).where(AuditEvent.action == "document.upload")).one()
-            self.assertEqual((audit.resource_id, audit.project_id), (view.document_id, "lifecycle-project"))
             self.assertEqual(self.blobs.get(document.blob_uri), b"Project guide")
         self.assertEqual(self.blob_paths(), {f"projects/lifecycle-project/documents/{view.document_id}.txt"})
 
@@ -133,8 +129,6 @@ class ProjectUploadLifecyclePostgresTests(unittest.TestCase):
         with self.factory() as db:
             for model in (Document, IngestionJob):
                 self.assertEqual(db.scalar(select(func.count()).select_from(model)), 1, model.__name__)
-            self.assertEqual(db.scalar(select(func.count()).select_from(AuditEvent).where(
-                AuditEvent.action == "document.upload")), 1)
         self.assertEqual(self.blob_paths(), {f"projects/lifecycle-project/documents/{first.document_id}.txt"})
 
     def test_archive_waits_for_upload_project_lock_then_rejects_new_upload(self):

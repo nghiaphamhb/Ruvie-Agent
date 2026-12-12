@@ -9,7 +9,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, Document, IngestionJob, Membership, Project, User
+from ruvie.models import Document, IngestionJob, Membership, Project, User
 from ruvie.services.documents.upload import DocumentUploadService
 
 PROJECT_ID = "route-upload-project"
@@ -85,9 +85,6 @@ class ProjectUploadRouteTests(unittest.TestCase):
         """Require rejected requests to leave no upload rows or blobs."""
         for model in (Document, IngestionJob):
             self.assertEqual(self.count(model), 0, model.__name__)
-        with self.factory() as db:
-            self.assertEqual(db.scalar(select(func.count()).select_from(AuditEvent).where(
-                AuditEvent.action == "document.upload")), 0)
         self.assertEqual(self.blob_files(), [])
 
     def upload_before_body_read(self, **kwargs):
@@ -119,8 +116,6 @@ class ProjectUploadRouteTests(unittest.TestCase):
             self.assertNotIn(stored.blob_uri, response.text)
             job = db.scalars(select(IngestionJob)).one()
             self.assertEqual((job.document_id, job.state.value), (stored.id, "pending"))
-            audit = db.scalars(select(AuditEvent).where(AuditEvent.action == "document.upload")).one()
-            self.assertEqual((audit.resource_id, audit.project_id, audit.outcome), (stored.id, PROJECT_ID, "allow"))
         self.assertEqual(
             {path.relative_to(self.blob_root).as_posix() for path in self.blob_files()},
             {f"projects/{PROJECT_ID}/documents/{document['document_id']}.pdf"},

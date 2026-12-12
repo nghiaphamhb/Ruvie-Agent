@@ -13,8 +13,6 @@ import {
 } from '../src/lib/features/projects/projects-api.ts';
 import { listLibraryDocuments } from '../src/lib/features/documents/documents-api.ts';
 
-// FE024-004: project overview/members API, project page state and the page itself.
-
 const overview = (overrides = {}) => ({
   id: 'p1',
   code: 'alpha',
@@ -95,12 +93,10 @@ test('project API reads overview and members without caching and keeps the statu
         assert.equal(call.options.cache, 'no-store');
         assert.equal(call.options.credentials, 'same-origin');
       }
-      // The id is path-encoded; a 404 keeps its status for the caller.
       await assert.rejects(
         getProjectOverview('a/b'),
         (error) => error instanceof ProjectsApiError && error.status === 404,
       );
-      // An answer about another project is not accepted.
       await assert.rejects(getProjectOverview('other'), ProjectsApiError);
     },
   );
@@ -413,7 +409,6 @@ test('project page renders tabs, overview, members and the locked library', asyn
           });
         }
 
-        // FE024-008: the "My conversations" tab.
         await t.test('my conversations tab lists, pages and reports states', () => {
           const conversations = (overrides = {}) => ({
             conversations: [
@@ -458,7 +453,6 @@ test('project page renders tabs, overview, members and the locked library', asyn
             /<button class="conversation-link[^"]*"[^>]*title="Pump checklist"[^>]*>[\s\S]*?<svg\b[\s\S]*?<span class="conversation-title[^"]*">Pump checklist<\/span>[\s\S]*?<\/button>/,
           );
           assert.match(listed, /<td class="updated[^"]*">\s*<time datetime="2026-12-10T08:00:00Z"/);
-          // Toolbar count ("N+" while more pages exist) and the column headings.
           assert.ok(listed.includes(current.t('history.count', { count: 1 })));
           assert.ok(listed.includes(text('projectPage.conversations.order')));
           const headers = [...listed.matchAll(/<th\b[^>]*scope="col"[^>]*>([^<]*)<\/th>/g)].map(
@@ -473,7 +467,6 @@ test('project page renders tabs, overview, members and the locked library', asyn
           const paged = open({ listCursor: 'next' });
           assert.ok(paged.includes(text('projectPage.conversations.more')));
           assert.ok(paged.includes(current.t('history.countMore', { count: 1 })));
-          // The tab offers "New chat in project" only when the page can start one.
           const secondary = (html) =>
             html.match(/<button class="secondary[^"]*"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? null;
           assert.equal(secondary(listed), null);

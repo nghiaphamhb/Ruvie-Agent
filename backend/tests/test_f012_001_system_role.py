@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, User, UserLlmSettings
+from ruvie.models import User, UserLlmSettings
 from document_fixtures import make_document
 from ruvie.services.documents.access import DocumentAccessService
 
@@ -114,7 +114,7 @@ class SystemRolePostgresTests(unittest.TestCase):
         tables = (
             "users", "auth_sessions", "projects", "memberships",
             "documents", *(("document_revisions",) if revisions else ()), "document_chunks",
-            "ingestion_jobs", "audit_events", "user_llm_settings",
+            "ingestion_jobs", *(("audit_events",) if revisions else ()), "user_llm_settings",
         )
         with self.engine.connect() as db:
             return {
@@ -127,16 +127,13 @@ class SystemRolePostgresTests(unittest.TestCase):
             }
 
     def test_upgrade_downgrade_preserve_legacy_data_and_do_not_promote_users(self):
-        from test_f002_005_audit_events import seed_ready_chunks
+        from document_fixtures import seed_ready_chunks
 
         self.fixture._login("alpha@example.test")
         with self.factory() as db:
             db.add(make_document("migration-document", "project-alpha", "Role migration guide"))
             db.commit()
             seed_ready_chunks(db)
-            db.add(AuditEvent(id="migration-upload-audit", actor_user_id="alpha", action="document.upload",
-                              resource_type="document", resource_id="migration-document",
-                              project_id="project-alpha", outcome="allow", reason="document_created"))
             db.add(UserLlmSettings(user_id="alpha", selected_model_id="server-model"))
             beta = db.get(User, "beta")
             beta.system_role = "admin"

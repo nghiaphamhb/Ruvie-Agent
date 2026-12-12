@@ -181,7 +181,6 @@
     color: var(--error);
     font-size: 13px;
   }
-  /* Framed table, matching the admin Users and Projects tables. */
   .models:has(table) {
     border: 1px solid var(--border);
   }

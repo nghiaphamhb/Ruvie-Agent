@@ -44,6 +44,7 @@ class DomainMigrationTests(unittest.TestCase):
         ):
             self.assertIn(f"CREATE TABLE {table_name}", result.stdout)
         self.assertIn("DROP TABLE access_grants", result.stdout)
+        self.assertIn("DROP TABLE audit_events", result.stdout)
         self.assertIn("DROP TABLE roles", result.stdout)
         self.assertIn("DROP TYPE role_code", result.stdout)
         self.assertIn("DROP COLUMN embedding_model_version", result.stdout)

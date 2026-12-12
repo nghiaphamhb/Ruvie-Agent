@@ -4,8 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
-// Projects list page: cards with code, description, member and document counts.
-
 const project = (overrides = {}) => ({
   id: 'p1',
   code: 'ALPHA',

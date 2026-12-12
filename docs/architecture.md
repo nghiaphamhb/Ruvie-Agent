@@ -15,7 +15,7 @@ Updated 2026-12-11 (through F025: project document upload, after BE024/FE024 pro
 | Frontend | Svelte 5, Vite, TypeScript in `frontend/`; desktop web only |
 | HTTP API | FastAPI in `backend/ruvie/`; authenticates, calls services, serializes HTTP/SSE |
 | Document worker | `ruvie.worker_cli`; one loop that claims ingestion jobs (read private upload, extract, chunk, embed) and deletes queued blobs of purged projects |
-| Database | PostgreSQL with pgvector; system of record for identity, permissions, documents, vectors, jobs, settings and audit |
+| Database | PostgreSQL with pgvector; system of record for identity, permissions, documents, vectors, jobs and settings |
 | Blob storage | `LocalBlobStore` at repository-root `data/uploads/`, shared by API and worker; never public |
 | Embedding / LLM providers | Server-configured connections stored in PostgreSQL |
 
@@ -42,11 +42,10 @@ Paths are under `backend/ruvie/`.
 | `services/documents/upload.py` | Admin-only, idempotent upload to the company library or a project |
 | `services/documents/library_view.py`, `library.py` | Public document view, status mapping; library list (all/company/project), search, status |
 | `services/documents/blob_deletion.py` | Worker step that deletes queued blobs, retrying with backoff |
-| `services/documents/retrieval.py` | Authorized retrieval, cosine search over READY content, citations, retrieval audit |
-| `services/documents/content.py` | Authorized file read for the content route, view/download audit |
+| `services/documents/retrieval.py` | Authorized retrieval, cosine search over READY content, citations |
+| `services/documents/content.py` | Authorized file read for the content route |
 | `services/chat/` | Chat orchestration, context, conversation history, durable stream events |
 | `services/ai/` | LLM/embedding connections, encrypted credentials, policy, model preferences |
-| `services/audit.py` | Audit records |
 | `adapters/` | Provider transports and blob storage |
 | `models/`, `database.py`, `config.py` | SQLAlchemy model, session setup, server configuration |
 
@@ -73,14 +72,13 @@ separate try/except boundary in a router.
 | `document_chunks` | Immutable text, offsets, PDF `page_start`/`page_end`, 1024-dimension vectors (HNSW cosine) |
 | `organization_llm_settings`, `organization_embedding_settings`, `user_llm_settings` | Reply and embedding connections (encrypted key, allowlist, network route); per-user model choice |
 | `chat_*` tables | Conversations (optional `project_id`, fixed at creation; NULL = general), turns, generation attempts, citations, context checkpoints |
-| `audit_events` | Append-only decisions; update/delete blocked in the database |
 
 - Schema changes use Alembic in `backend/migrations/`; never alter an applied migration.
 - Embedding profile: `baai/bge-m3`, 1024 dimensions, cosine. Settings and schema must agree.
 - Each upload creates a new document; file and chunks never change, only the job state.
 - A `company` document has no project (`ck_documents_scope_project`); a project
   with documents cannot be deleted (`RESTRICT`). `(uploaded_by_user_id, upload_request_id)` is unique.
-- Project rows are never deleted: audit events reference them. `ck_projects_lifecycle`
+- Project rows are never deleted, so a purged code is never reused. `ck_projects_lifecycle`
   allows `deleted_at` (purged) only after `archived_at`. `chat_conversations.project_id`
   references the project with `RESTRICT`; purge deletes those conversations explicitly.
 - Chat sources and citations are identified by `document:chunk`; history saved with the
@@ -96,12 +94,12 @@ PostgreSQL advisory lock. A disabled account with a correct password gets 403
 
 **Accounts (admin).** `/admin/users` creates accounts, looks up by exact email, lists
 with presence, edits and (de)activates. Every write reloads and locks the active
-admin, writes audit in the same transaction and forbids caching. Deactivation
+admin and forbids caching. Deactivation
 revokes the target's sessions and cannot remove the last active admin or self.
 Creating accounts adds no memberships.
 
 **Password change.** `POST /auth/password` validates the old password and a 12–128
-character new one, updates the hash, revokes the user's other sessions and audits
+character new one, updates the hash and revokes the user's other sessions
 in one transaction; the current session stays.
 
 **Presence.** The workspace sends `POST /auth/presence` every 30 s (60 s hidden),
@@ -110,7 +108,7 @@ throttled per session to 25 s. A session seen within 180 s makes the account onl
 
 **Projects.** Only administrators create, edit, archive, restore and purge projects
 and add or remove members (`/admin/projects`, Origin → session → CSRF → admin in the
-database, audit in the same transaction). Administrators read every project but are
+database). Administrators read every project but are
 not members. `ProjectReadAccess.readable_project_predicate` lets an active user read a
 project that is not purged when they are an administrator or a member of it while it
 is open (not archived). Every project that cannot be read (missing, not a member,
@@ -147,8 +145,8 @@ and citations never expose blob URIs.
 2. The service locks the admin, returns the earlier receipt for a repeated
    `request_id`, then for a project locks the project row: missing or purged gives
    404 `project_not_found`, archived gives 409 `project_archived` (a concurrent archive
-   or purge waits). Otherwise it writes the blob and creates document, job and
-   audit in one transaction; on failure the blob is removed. Returns 202.
+   or purge waits). Otherwise it writes the blob and creates document and job
+   in one transaction; on failure the blob is removed. Returns 202.
 3. `GET /documents?library=all|company|project` (`project_id` only with `project`)
    lists readable documents newest first, with title search, status filter and
    opaque cursor. Each item carries `library: {type, project}`; `library` only narrows
@@ -171,7 +169,7 @@ revision status routes are removed.
    `blob_uri` in `blob_deletions`, delete the documents (jobs and chunks cascade), every
    member's conversations in the project (turns, attempts, sources and checkpoints cascade;
    a running generation finds its attempt gone and stops writing) and the memberships,
-   set `deleted_at`, audit `project.purge`. Returns 202. It cannot be undone. The code
+   set `deleted_at`. Returns 202. It cannot be undone. The code
    stays reserved; the name can be used again.
 3. The worker deletes one due blob per loop with `skip_locked`; deleting a missing
    file counts as success. A failure is retried after 1 minute, doubling up to 24
@@ -185,8 +183,7 @@ becomes `ready`; failures store a safe error code.
 
 **File content.** `GET /documents/{id}/content` (`?download=1` for an attachment) is
 the only way to read stored bytes. `DocumentContentService` applies the readable
-predicate in any job state, reads the blob, and audits `document.view` or
-`document.download` (allow after a successful read, deny otherwise). Missing and
+predicate in any job state, reads the blob and ends the read transaction. Missing and
 unreadable documents give the same 404. Headers: server `mime_type` (TXT as UTF-8),
 `Content-Disposition` with `filename*=UTF-8''…`, `private, no-store`, `nosniff` and
 `Content-Security-Policy: sandbox`; no blob URI or signed URL is returned.
@@ -223,7 +220,7 @@ unreadable documents give the same 404. Headers: server `mime_type` (TXT as UTF-
 
 **Provider settings.** Admins read, verify and apply reply and embedding connections
 separately (`/admin/llm/connection`, `/admin/embedding/connection`). Apply probes first, then
-locks the actor, compares the version and commits settings plus audit. API keys are
+locks the actor, compares the version and commits the settings. API keys are
 write-only, Fernet-encrypted with a server key. Employees see only allowed models
 from the fresh provider catalog. Transport rejects redirects and prohibited
 destinations, verifies TLS, pins DNS, strips cookies and ignores ambient proxy

@@ -13,7 +13,7 @@ from sqlalchemy import select
 import uvicorn
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, Document, Membership, Project, User
+from ruvie.models import Document, Membership, Project, User
 
 
 class ProjectWorkspaceWaveAEndToEndTests(unittest.TestCase):
@@ -78,15 +78,10 @@ class ProjectWorkspaceWaveAEndToEndTests(unittest.TestCase):
 
         with self.factory() as db:
             project = db.scalar(select(Project).where(Project.code == "wave-a"))
-            # Purge keeps the row for audit_events.project_id (RESTRICT) and marks it deleted.
             self.assertIsNotNone(project.archived_at)
             self.assertIsNotNone(project.deleted_at)
             self.assertEqual(db.scalar(select(Membership.id).where(Membership.project_id == project.id)), None)
             self.assertEqual(db.scalar(select(Document.id).where(Document.project_id == project.id)), None)
-            actions = sorted(db.scalars(select(AuditEvent.action).where(
-                AuditEvent.project_id == project.id, AuditEvent.actor_user_id == "alpha")))
-            self.assertEqual(actions, ["project.archive", "project.create", "project.member.add", "project.purge"])
-            # Other projects and their documents are untouched.
             beta_docs = list(db.scalars(select(Document.title).where(Document.project_id == "project-beta")))
             self.assertEqual(beta_docs, ["Beta guide"])
 

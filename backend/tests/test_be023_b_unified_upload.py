@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, Document, IngestionJob, User
+from ruvie.models import Document, IngestionJob, User
 from ruvie.services.accounts import AdminRequired, AuthenticationRequired
 from ruvie.services.documents.access import DocumentAccessService
 from ruvie.services.documents.upload import (
@@ -58,11 +58,9 @@ class UnifiedUploadPostgresTests(unittest.TestCase):
         with self.factory() as db:
             for model in (Document, IngestionJob):
                 self.assertEqual(db.scalar(select(func.count()).select_from(model)), 0, model.__name__)
-            self.assertEqual(db.scalar(select(func.count()).select_from(AuditEvent).where(
-                AuditEvent.action == "document.upload")), 0)
         self.assertEqual(self.blob_paths(), set())
 
-    def test_project_upload_stores_project_scope_revision_blob_job_and_audit(self):
+    def test_project_upload_stores_project_scope_revision_blob_job(self):
         request = self.request(UploadTarget.project("project-alpha"))
         view = self.upload(request)
         self.assertEqual(view.status, "pending")
@@ -73,11 +71,6 @@ class UnifiedUploadPostgresTests(unittest.TestCase):
                              ("upload-admin", request.request_id))
             job = db.scalars(select(IngestionJob).where(IngestionJob.document_id == document.id)).one()
             self.assertEqual(job.state.value, "pending")
-            audit = db.scalars(select(AuditEvent).where(AuditEvent.action == "document.upload")).one()
-            self.assertEqual((audit.actor_user_id, audit.resource_type, audit.resource_id, audit.project_id,
-                              audit.outcome, audit.reason),
-                             ("upload-admin", "document", view.document_id, "project-alpha",
-                              "allow", "document_created"))
             self.assertEqual(self.blobs.get(document.blob_uri), b"Project guide")
             self.assertEqual(self.blob_paths(), {f"projects/project-alpha/documents/{document.id}.txt"})
 
@@ -88,8 +81,6 @@ class UnifiedUploadPostgresTests(unittest.TestCase):
         with self.factory() as db:
             document = db.get(Document, view.document_id)
             self.assertEqual((document.scope, document.project_id), ("company", None))
-            audit = db.scalars(select(AuditEvent).where(AuditEvent.action == "document.upload")).one()
-            self.assertEqual((audit.project_id, audit.reason), (None, "document_created"))
             self.assertEqual(self.blob_paths(), {f"company/documents/{document.id}.pdf"})
             self.assertEqual(self.blobs.get(document.blob_uri), content)
 
@@ -135,8 +126,6 @@ class UnifiedUploadPostgresTests(unittest.TestCase):
         with self.factory() as db:
             for model in (Document, IngestionJob):
                 self.assertEqual(db.scalar(select(func.count()).select_from(model)), 2, model.__name__)
-            self.assertEqual(db.scalar(select(func.count()).select_from(AuditEvent).where(
-                AuditEvent.action == "document.upload")), 2)
         self.assertEqual(len(self.blob_paths()), 2)
 
     def test_removed_upload_and_revision_status_routes_return_not_found_or_method_not_allowed(self):

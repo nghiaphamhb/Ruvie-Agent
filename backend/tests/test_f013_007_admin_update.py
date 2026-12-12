@@ -11,7 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from ruvie.api.admin.users import router
 from ruvie.api.auth import router as auth_router
-from ruvie.models import AuditEvent, Base, User
+from ruvie.models import Base, User
 from ruvie.services.auth import hash_password
 import test_f005_007_e2e as fixtures
 
@@ -70,7 +70,7 @@ class AdminAccountUpdateTests(unittest.TestCase):
         self.assertEqual(denied.status_code, 403)
         self.assertNotIn("before@example.test", denied.text)
 
-    def test_patch_updates_only_supplied_normalized_fields_and_audits(self):
+    def test_patch_updates_only_supplied_normalized_fields(self):
         response = self.client.patch("/admin/users/target", headers=self.headers, json={
             "display_name": "  Renamed User ", "email": " NEW@Example.test ",
         })
@@ -81,10 +81,6 @@ class AdminAccountUpdateTests(unittest.TestCase):
         with self.factory() as db:
             updated = db.get(User, "target")
             self.assertEqual(updated.password_hash, "private-hash")
-            event = db.scalar(select(AuditEvent).where(AuditEvent.action == "account.update"))
-            self.assertIsNotNone(event)
-            self.assertEqual((event.actor_user_id, event.resource_id, event.outcome),
-                             ("actor", "target", "allow"))
 
     def test_patch_rejects_duplicate_email_invalid_and_empty_updates(self):
         for body, status in (({"email": "other@example.test"}, 409),
@@ -149,12 +145,6 @@ class AdminAccountUpdatePostgresTests(unittest.TestCase):
         readback = fixture.client.get("/admin/users/beta")
         self.assertEqual(readback.status_code, 200, readback.text)
         self.assertEqual(readback.json(), response.json())
-        with factory() as db:
-            event = db.scalar(select(AuditEvent).where(
-                AuditEvent.action == "account.update", AuditEvent.resource_id == "beta",
-            ))
-            self.assertIsNotNone(event)
-            self.assertEqual(event.actor_user_id, "alpha")
 
 
 if __name__ == "__main__":

@@ -676,7 +676,6 @@ function document(overrides = {}) {
   };
 }
 
-/** A row of GET /documents: a company document with its library (FE024-001). */
 function listed(overrides = {}) {
   return document({ library: { type: 'company', project: null }, ...overrides });
 }

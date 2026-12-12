@@ -4,8 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
-// FE024-002: library tree, Library column and filter, and the locked library view.
-
 const projects = [
   { id: 'p-alpha', code: 'alpha', name: 'Alpha project', archived: false },
   { id: 'p-old', code: 'old', name: 'Old project', archived: true },
@@ -128,7 +126,6 @@ test('documents library renders the tree, Library column and locked view', async
           ];
           assert.equal(current.length, 1);
           assert.ok(current[0][1].includes(text('documents.libraries.all')));
-          // Eight projects or fewer: no project search box.
           assert.doesNotMatch(html, /type="search"/);
         });
 
@@ -200,7 +197,6 @@ test('documents library renders the tree, Library column and locked view', async
           const without = render(Table, { props: base }).body;
           assert.equal(headers(without).length, 4);
           assert.ok(!headers(without).includes(text('documents.columns.library')));
-          // project_unavailable is handled by the view, not shown as a list error.
           const unavailable = render(Table, {
             props: { ...base, error: 'project_unavailable' },
           }).body;
@@ -212,7 +208,6 @@ test('documents library renders the tree, Library column and locked view', async
             props: { documents: owner({ type: 'all' }), projects, canAdmin: true },
           }).body;
           assert.match(html, /<nav\b/);
-          // Filters live in the column headers, never in a standalone select.
           const table = html.match(/<table\b[\s\S]*?<\/table>/)?.[0];
           assert.ok(table);
           assert.doesNotMatch(table, /<select\b/);
@@ -251,7 +246,6 @@ test('documents library renders the tree, Library column and locked view', async
           const html = render(View, { props: { documents, projects } }).body;
           assert.equal(html.match(/class="column-filter[ "]/g).length, 2);
           assert.ok(html.includes(text('documents.noResults')));
-          // Without a filter an empty library shows no header row.
           const empty = render(View, {
             props: { documents: owner({ type: 'all' }, []), projects },
           }).body;
@@ -269,7 +263,6 @@ test('documents library renders the tree, Library column and locked view', async
                 canAdmin: true,
               },
             }).body;
-            // The header names the chosen library, so the filter can be changed in place.
             assert.ok(headers(html).includes('Alpha project'));
             assert.ok(
               menuOptions(html, text('documents.columns.library')).some(
@@ -293,7 +286,6 @@ test('documents library renders the tree, Library column and locked view', async
           }).body;
           assert.doesNotMatch(html, /<nav\b/);
           assert.ok(!headers(html).includes(text('documents.columns.library')));
-          // Only the Status header filter remains.
           assert.equal(html.match(/class="column-filter[ "]/g).length, 1);
           assert.doesNotMatch(
             html,
@@ -301,7 +293,6 @@ test('documents library renders the tree, Library column and locked view', async
           );
           assert.ok(!html.includes(text('documents.addDocument')));
           assert.match(html, /class="documents-layout[^"]*\blocked\b/);
-          // The project page keeps its own heading; the library name is not repeated.
           assert.doesNotMatch(html, /<h1\b/);
           assert.doesNotMatch(html, /class="eyebrow[ "]/);
         });

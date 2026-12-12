@@ -157,7 +157,6 @@
 .workspace-toolbar .chat-model-shortcut {
   margin-left: 0;
 }
-/* Project of the open chat (FE024-007); a label, not a control. */
 .workspace-toolbar .chat-project-chip {
   display: inline-flex;
   align-items: center;
@@ -209,7 +208,6 @@
   color: var(--send-ink);
 }
 
-/* Keep workspace pages scrollable while hiding the outer browser scrollbar. */
 .workspace-shell .view-panel {
   scrollbar-width: none;
 }
@@ -239,7 +237,6 @@
   cursor: col-resize;
 }
 
-/* History view: page margins like the project page, filter on the right (FE024-008). */
 .workspace-shell .history-page {
   box-sizing: border-box;
   max-width: 960px;
@@ -262,7 +259,6 @@
   color: var(--muted);
   font-size: 13px;
 }
-/* Shown while the admin chunk loads, or after it failed to load. */
 .workspace-shell .admin-area-status {
   display: flex;
   align-items: center;

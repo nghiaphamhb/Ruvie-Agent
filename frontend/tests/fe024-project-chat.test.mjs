@@ -5,8 +5,6 @@ import { createServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { loadState, json, frame, catalog } from './state-loader.mjs';
 
-// FE024-007: chat in a project (project_id on create, chip data, read-only state).
-
 const stream = (...events) =>
   new Response(
     new ReadableStream({

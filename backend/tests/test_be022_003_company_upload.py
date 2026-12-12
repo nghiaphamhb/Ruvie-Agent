@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 
 import test_f005_007_e2e as fixtures
 from ruvie import main
-from ruvie.models import AuditEvent, Document, IngestionJob
+from ruvie.models import Document, IngestionJob
 from ruvie.services.documents.upload import DocumentUploadService
 from ruvie.services.documents.library_view import company_document_status
 from ruvie.models import IngestionJobState
@@ -97,9 +97,6 @@ class CompanyUploadApiTests(unittest.TestCase):
             self.assertIn("/company/documents/", stored.blob_uri)
             job = db.scalar(select(IngestionJob).where(IngestionJob.document_id == stored.id))
             self.assertEqual(job.state, IngestionJobState.PENDING)
-            audit = db.scalar(select(AuditEvent).where(AuditEvent.action == "document.upload"))
-            self.assertEqual((audit.resource_id, audit.project_id, audit.outcome, audit.reason),
-                             (stored.id, None, "allow", "document_created"))
         self.assertEqual(len(self.blob_files()), 1)
 
     def test_plain_utf8_text_is_accepted(self):

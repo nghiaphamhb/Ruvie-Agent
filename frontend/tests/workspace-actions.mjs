@@ -1,4 +1,3 @@
-/** User-facing navigation helpers for workspace pages and account settings. */
 const settingsReturn = new WeakMap();
 export async function ensureSidebar(page) {
   await page.locator('.workspace-sidebar').waitFor({ state: 'attached' });
@@ -60,7 +59,6 @@ export async function showWorkspaceView(page, name) {
     'Загрузить документы': 'Документы',
   };
   if (name === 'Chat' || name === 'Чат') {
-    // Returning to chat preserves its draft; the explicit New chat button resets it.
     await page.locator('.sidebar-brand').click();
     return;
   }

@@ -36,8 +36,6 @@ class AdminProjectApiTests(unittest.TestCase):
         self.admin = self.headers("alpha@example.test")
         self.user = self.headers("beta@example.test")
 
-    # ----- helpers -----------------------------------------------------------
-
     def headers(self, email):
         """Log in and return explicit Origin, CSRF and cookie headers for that account."""
         csrf, token = self.fixture._login(email)
@@ -62,15 +60,11 @@ class AdminProjectApiTests(unittest.TestCase):
             db.commit()
             return rows
 
-    def audit_count(self, action):
-        return self.sql("SELECT count(*) FROM audit_events WHERE action = :action", action=action)[0][0]
 
     def list_all(self, **params):
         response = self.client.get("/admin/projects", headers=self.admin, params=params)
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
-
-    # ----- security ----------------------------------------------------------
 
     def test_routes_require_origin_session_csrf_and_admin(self):
         no_origin = {key: value for key, value in self.admin.items() if key != "Origin"}
@@ -94,8 +88,6 @@ class AdminProjectApiTests(unittest.TestCase):
             self.assert_error(response, 403, "admin_required")
         self.assertEqual(self.sql("SELECT count(*) FROM projects")[0][0], 2)
 
-    # ----- create ------------------------------------------------------------
-
     def test_create_validates_and_returns_admin_project(self):
         cases = [
             ({"code": "bad code", "name": "N"}, 422, "code_invalid"),
@@ -115,7 +107,6 @@ class AdminProjectApiTests(unittest.TestCase):
             with self.subTest(body=body):
                 self.assert_error(self.client.post("/admin/projects", headers=self.admin, json=body),
                                   status_code, code)
-        self.assertEqual(self.audit_count("project.create"), 0)
 
         project = self.create("  Site-01_a ", "  Site one ", "  Plans  ")
         self.assertEqual({key: project[key] for key in ("code", "name", "description", "archived_at",
@@ -123,9 +114,6 @@ class AdminProjectApiTests(unittest.TestCase):
                          {"code": "Site-01_a", "name": "Site one", "description": "Plans",
                           "archived_at": None, "member_count": 0, "document_count": 0})
         self.assertTrue(project["id"] and project["created_at"])
-        self.assertEqual(self.sql("SELECT action, resource_type, resource_id, project_id, actor_user_id "
-                                  "FROM audit_events WHERE action = 'project.create'"),
-                         [("project.create", "project", project["id"], project["id"], "alpha")])
         self.create("x" * 100, "n" * 255, "d" * 1000)
 
     def test_lost_unique_race_maps_to_conflict_code(self):
@@ -149,9 +137,6 @@ class AdminProjectApiTests(unittest.TestCase):
                 service.create("alpha", CreateProjectRequest(code="fresh", name="Alpha project"))
             self.assertEqual(raised.exception.code, "project_name_taken")
         self.assertEqual(self.sql("SELECT count(*) FROM projects")[0][0], 2)
-        self.assertEqual(self.audit_count("project.create"), 0)
-
-    # ----- list --------------------------------------------------------------
 
     def test_list_orders_by_name_pages_filters_and_hides_purged(self):
         for code, name in (("c3", "Gamma"), ("c4", "Delta"), ("c5", "Epsilon 50%")):
@@ -193,8 +178,6 @@ class AdminProjectApiTests(unittest.TestCase):
         alpha = self.list_all(query="alpha")["items"][0]
         self.assertEqual((alpha["member_count"], alpha["document_count"]), (1, 2))
 
-    # ----- update ------------------------------------------------------------
-
     def test_update_changes_name_and_description_only(self):
         path = "/admin/projects/project-alpha"
         self.assert_error(self.client.patch(path, headers=self.admin, json={"code": "new"}), 422, "code_immutable")
@@ -208,7 +191,6 @@ class AdminProjectApiTests(unittest.TestCase):
         same = self.client.patch(path, headers=self.admin, json={"name": "Alpha project"})
         self.assertEqual(same.status_code, 200, same.text)
         self.assertEqual(self.client.patch(path, headers=self.admin, json={}).status_code, 200)
-        self.assertEqual(self.audit_count("project.update"), 0)
 
         changed = self.client.patch(path, headers=self.admin, json={"name": " Alpha renamed ", "description": "D"})
         self.assertEqual(changed.status_code, 200, changed.text)
@@ -216,17 +198,12 @@ class AdminProjectApiTests(unittest.TestCase):
                          ("Alpha renamed", "D", "alpha"))
         cleared = self.client.patch(path, headers=self.admin, json={"description": None})
         self.assertEqual(cleared.json()["description"], "")
-        self.assertEqual(self.sql("SELECT reason FROM audit_events WHERE action = 'project.update' "
-                                  "ORDER BY created_at, id"),
-                         [("changed_name_description",), ("changed_description",)])
 
         self.sql("UPDATE projects SET archived_at = now() WHERE id = 'project-alpha'")
         self.assert_error(self.client.patch(path, headers=self.admin, json={"description": "x"}),
                           409, "project_archived")
 
-    # ----- archive / restore -------------------------------------------------
-
-    def test_archive_and_restore_are_repeatable_and_audited_once(self):
+    def test_archive_and_restore_are_repeatable(self):
         for _ in range(2):
             archived = self.client.post("/admin/projects/project-alpha/archive", headers=self.admin)
             self.assertEqual(archived.status_code, 200, archived.text)
@@ -235,7 +212,6 @@ class AdminProjectApiTests(unittest.TestCase):
             restored = self.client.post("/admin/projects/project-alpha/restore", headers=self.admin)
             self.assertEqual(restored.status_code, 200, restored.text)
             self.assertIsNone(restored.json()["archived_at"])
-        self.assertEqual((self.audit_count("project.archive"), self.audit_count("project.restore")), (1, 1))
 
         self.sql("UPDATE projects SET archived_at = now() - interval '1 day', deleted_at = now() "
                  "WHERE id = 'project-beta'")
@@ -244,8 +220,6 @@ class AdminProjectApiTests(unittest.TestCase):
                               404, "project_not_found")
         self.assert_error(self.client.get("/admin/projects/project-beta/members", headers=self.admin),
                           404, "project_not_found")
-
-    # ----- members -----------------------------------------------------------
 
     def test_members_add_list_remove(self):
         with self.factory() as db:
@@ -271,16 +245,11 @@ class AdminProjectApiTests(unittest.TestCase):
         self.assert_error(self.client.post("/admin/projects/missing/members", headers=self.admin,
                                            json={"user_id": "beta"}), 404, "project_not_found")
         self.assertEqual(self.sql("SELECT count(*) FROM memberships WHERE project_id = 'project-alpha'")[0][0], 3)
-        self.assertEqual(self.audit_count("project.member.add"), 2)
 
         for _ in range(2):
             removed = self.client.delete(f"{path}/beta", headers=self.admin)
             self.assertEqual(removed.status_code, 204, removed.text)
             self.assertEqual(removed.headers["cache-control"], "no-store")
-        self.assertEqual(self.audit_count("project.member.remove"), 1)
-        self.assertEqual(self.sql("SELECT resource_type, resource_id, project_id FROM audit_events "
-                                  "WHERE action = 'project.member.remove'"),
-                         [("user", "beta", "project-alpha")])
         self.assertEqual([m["id"] for m in self.client.get(path, headers=self.admin).json()["items"]],
                          ["alpha", "gamma"])
 
@@ -289,8 +258,6 @@ class AdminProjectApiTests(unittest.TestCase):
                           409, "project_archived")
         self.assert_error(self.client.delete(f"{path}/gamma", headers=self.admin), 409, "project_archived")
         self.assertEqual(self.client.get(path, headers=self.admin).status_code, 200)
-
-    # ----- failures ----------------------------------------------------------
 
     def test_unexpected_failure_is_redacted(self):
         with patch("sqlalchemy.orm.Session.commit", side_effect=SQLAlchemyError("private-db-error")):

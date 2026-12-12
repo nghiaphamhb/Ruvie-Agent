@@ -10,8 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, AuthSession, Membership, User
-from ruvie.services.audit import AuditEventWriter
+from ruvie.models import AuthSession, Membership, User
 from ruvie.services.auth import AuthService, verify_password
 
 PASSWORD = " bootstrap-test-password "
@@ -41,7 +40,7 @@ class BootstrapPostgresTests(unittest.TestCase):
 
     def assert_empty(self):
         with self.factory() as db:
-            for model in (User, AuthSession, AuditEvent, Membership):
+            for model in (User, AuthSession, Membership):
                 self.assertEqual(db.query(model).count(), 0, model.__name__)
 
     def test_setup_reads_empty_database_without_creating_a_session(self):
@@ -68,7 +67,6 @@ class BootstrapPostgresTests(unittest.TestCase):
                              (role, active, "unchanged"))
             self.assertEqual(db.query(User).count(), 1)
             self.assertEqual(db.query(AuthSession).count(), 0)
-            self.assertEqual(db.query(AuditEvent).count(), 0)
 
     def test_active_ordinary_user_closes_bootstrap(self):
         self.check_existing_account_closes_bootstrap("user", True)
@@ -82,7 +80,7 @@ class BootstrapPostgresTests(unittest.TestCase):
     def test_inactive_admin_closes_bootstrap(self):
         self.check_existing_account_closes_bootstrap("admin", False)
 
-    def test_bootstrap_creates_admin_session_and_safe_audit_without_access_grants(self):
+    def test_bootstrap_creates_admin_session_without_access_grants(self):
         response = self.register()
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()["user"]["system_role"], "admin")
@@ -97,15 +95,6 @@ class BootstrapPostgresTests(unittest.TestCase):
             self.assertFalse(verify_password(PASSWORD.strip(), user.password_hash))
             self.assertEqual(db.query(User).count(), 1)
             self.assertEqual(db.query(AuthSession).count(), 1)
-            self.assertEqual(db.query(AuditEvent).count(), 1)
-            audit = db.scalar(select(AuditEvent))
-            self.assertEqual((audit.actor_user_id, audit.action, audit.resource_type, audit.resource_id,
-                              audit.outcome, audit.reason, audit.project_id),
-                             (user.id, "account.bootstrap", "user", user.id,
-                              "allow", "created_as_admin", None))
-            for secret in (PASSWORD, user.password_hash, response.json()["csrf_token"],
-                           self.client.cookies["ruvie_session"]):
-                self.assertNotIn(secret, repr(audit.__dict__))
             self.assertEqual(db.query(Membership).count(), 0)
         cookie = response.headers["set-cookie"].lower()
         for attribute in ("httponly", "secure", "samesite=lax", "path=/", "max-age=43200"):
@@ -166,10 +155,9 @@ class BootstrapPostgresTests(unittest.TestCase):
             self.assertEqual(db.query(User).count(), 1)
             self.assertEqual(db.scalar(select(User)).system_role, "admin")
             self.assertEqual(db.query(AuthSession).count(), 1)
-            self.assertEqual(db.query(AuditEvent).count(), 1)
 
     def check_rollback(self, target, method, failure):
-        with patch.object(target, method, side_effect=failure):
+        with patch.object(target, method, autospec=True, side_effect=failure):
             response = self.register()
         self.assertEqual(response.status_code, 500, response.text)
         self.assertEqual(response.json(), {"detail": {"code": "account_creation_failed"}})
@@ -203,14 +191,13 @@ class BootstrapPostgresTests(unittest.TestCase):
         self.assert_empty()
         self.assertEqual(self.register().status_code, 201)
 
-    def test_audit_failure_rolls_back_already_flushed_account_session_and_audit(self):
-        append = AuditEventWriter.append
+    def test_flushed_commit_failure_rolls_back_already_flushed_account_session(self):
 
-        def fail(*args, **kwargs):
-            append(*args, **kwargs)
+        def fail(db):
+            db.flush()
             raise SQLAlchemyError(PASSWORD)
 
-        self.check_rollback(AuditEventWriter, "append", fail)
+        self.check_rollback(Session, "commit", fail)
 
     def test_commit_failure_rolls_back_all_flushed_bootstrap_records(self):
         def fail(db):

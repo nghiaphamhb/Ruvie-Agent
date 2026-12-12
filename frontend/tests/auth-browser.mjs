@@ -41,7 +41,6 @@ try {
     executablePath: process.env.RUVIE_BROWSER_PATH || undefined,
   });
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, locale: 'vi-VN' });
-  // The auth UI exposes modes through URL/history; the old switch links were removed.
   const navigateAuth = (mode) =>
     page.evaluate((value) => {
       const url = new URL(location.href);
@@ -621,7 +620,6 @@ try {
   assert.equal(await page.locator('.auth-submit').isVisible(), true);
   checks++;
   requiresInitialAdmin = false;
-  // Server feedback uses the shared root toast; client validation stays beside its field.
   await page.setViewportSize({ width: 1280, height: 605 });
   await page.goto(origin + '/?form=login');
   await page.locator('form').waitFor();

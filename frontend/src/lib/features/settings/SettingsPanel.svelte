@@ -320,7 +320,6 @@
   .tab-name {
     min-width: 0;
   }
-  /* Applied settings: green check; not applied yet: amber alert. */
   .connection-status {
     display: inline-flex;
     flex: none;

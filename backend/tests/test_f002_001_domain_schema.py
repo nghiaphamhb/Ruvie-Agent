@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from ruvie.models import AuditEvent, Base, Membership, Project, User
+from ruvie.models import Base, Membership, Project, User
 from document_fixtures import make_document
 
 
@@ -32,20 +32,6 @@ class DomainSchemaTests(unittest.TestCase):
 
             session.add(Membership(id="membership-1", user_id=user.id, project_id=project.id))
             session.add(make_document("document-1", project.id, "Alpha guide"))
-            session.commit()
-
-            session.add(
-                AuditEvent(
-                    id="audit-1",
-                    actor_user_id=user.id,
-                    action="document.retrieve",
-                    resource_type="document",
-                    resource_id="document-1",
-                    project_id=project.id,
-                    outcome="allow",
-                    reason="project membership",
-                )
-            )
             session.commit()
 
             session.add(User(id="user-2", email="member@example.com", display_name="Duplicate"))

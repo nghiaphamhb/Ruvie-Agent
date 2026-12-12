@@ -1,4 +1,3 @@
-// F025 follow-ups: documents-changed callback for the project overview, upload panel radius.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';

@@ -246,7 +246,6 @@ try {
         lookup: lookup.status,
       };
     });
-    // A new account has no membership; an administrator still sees every project.
     assert.deepEqual(
       isolation.projects.items.map((project) => project.code),
       role === 'admin' ? ['alpha', 'beta'] : [],

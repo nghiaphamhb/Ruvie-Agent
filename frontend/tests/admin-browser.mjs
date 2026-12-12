@@ -438,7 +438,6 @@ try {
   await heading.waitFor();
   checks++;
 
-  // Stream and drafts stay owned by the same workspace while its admin page comes and goes.
   await page.goBack();
   await page.locator('#question').waitFor();
   await page.locator('#question').fill('Question while navigating');
@@ -526,7 +525,6 @@ try {
   await heading.waitFor();
   await openForm();
 
-  // CSRF rejection stays in administration; demotion leaves it without logging out.
   resultCode = 'csrf_invalid';
   await submit();
   await page.getByRole('alert').filter({ hasText: 'xác minh' }).waitFor();
@@ -602,7 +600,6 @@ try {
   await heading.waitFor();
   assert.equal(new URL(page.url()).searchParams.get('view'), 'admin-users');
   checks++;
-  // A navigation read may become stale or fail without expiring the current login.
   await page.locator('.sidebar-brand').click();
   await page.locator('#question').waitFor();
   sessionMode = 'error';
@@ -663,7 +660,6 @@ try {
   assert.equal(await page.locator('#admin-password').count(), 0);
   assert.equal(await page.locator('.account-admin').count(), 0);
   checks++;
-  // F013-002: both admin views share the workspace and revalidate server identity.
   role = 'admin';
   await page.goto(origin);
   await page.locator('#question').fill('Chat draft beside administration');
@@ -721,7 +717,6 @@ try {
   );
   checks++;
 
-  // A fresh URL restores the selected admin view.
   await page.reload();
   await settingsHeading.waitFor();
   await page.locator('#admin-tab-users').click();
@@ -740,7 +735,6 @@ try {
   });
   checks++;
 
-  // A retained admin page must release its native modal while personal settings are shown.
   await menu();
   await page.locator('.account-settings').click();
   await page.locator('#settings-heading').waitFor();
@@ -800,7 +794,6 @@ try {
   assert.equal(await page.locator('.admin-panel .settings-embedded').count(), 0);
   checks++;
 
-  // Self-demotion updates the live session role and leaves the user in chat.
   role = 'admin';
   directoryAccount = {
     ...directoryAccount,

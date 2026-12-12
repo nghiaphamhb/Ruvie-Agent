@@ -29,7 +29,6 @@ class WaveAResponseLeakTests(unittest.TestCase):
             db.add(User(id="chief", email="chief@example.test", display_name="Chief",
                         password_hash=fixtures.hash_password(fixtures.TEST_PASSWORD), system_role="admin"))
             db.commit()
-        # Real project uploads (blob on disk, job, chunks) and one company document row.
         self.fixture._login("alpha@example.test")
         self.alpha_doc = self.fixture._upload("", "project-alpha", "Alpha guide", b"ALPHA_TEXT").json()["document_id"]
         self.fixture._login("beta@example.test")

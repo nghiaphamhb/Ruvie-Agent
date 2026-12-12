@@ -257,8 +257,8 @@ class ActivityConcurrencyTests(unittest.TestCase):
             self.assertFalse(AuthService(db).touch_presence(token, 'beta'))
             self.assertEqual(db.query(AuthSession).filter_by(user_id='beta').count(), 0)
 
-    def test_concurrent_duplicate_deactivation_writes_one_audit(self):
-        from ruvie.models import AuditEvent, AuthSession
+    def test_concurrent_duplicate_deactivation_revokes_sessions(self):
+        from ruvie.models import AuthSession
         from ruvie.services.auth import AuthService
         fixture = fixtures.F005007EndToEndTests()
         fixture.setUp()
@@ -280,12 +280,11 @@ class ActivityConcurrencyTests(unittest.TestCase):
             self.assertEqual(db.query(AuthSession).filter_by(user_id='beta').count(), 0)
             self.assertIsNone(AuthService(db).resolve_session(first.token))
             self.assertIsNone(AuthService(db).resolve_session(second.token))
-            self.assertEqual(db.query(AuditEvent).filter_by(action='account.deactivate', resource_id='beta').count(), 1)
 
     def test_lock_before_login_rejects_login_after_waiting(self):
         from threading import Event
         from unittest.mock import patch
-        from ruvie.services.audit import AuditEventWriter
+        from sqlalchemy.orm import Session
         from ruvie.services.auth import AuthService, hash_password
         fixture = fixtures.F005007EndToEndTests()
         fixture.setUp()
@@ -296,13 +295,13 @@ class ActivityConcurrencyTests(unittest.TestCase):
             db.get(User, 'beta').password_hash = hash_password('race-password-123')
             db.commit()
         entered, release, started = Event(), Event(), Event()
-        original = AuditEventWriter.append
-        def pause_audit(*args, **kwargs):
-            if kwargs.get('action') == 'account.deactivate':
+        original = Session.commit
+        def pause_commit(db):
+            if any(isinstance(row, User) and not row.is_active for row in db.identity_map.values()):
                 entered.set()
                 if not release.wait(10):
                     raise TimeoutError('lock test release timed out')
-            return original(*args, **kwargs)
+            return original(db)
         def deactivate():
             with factory() as db:
                 return AdminAccountService(db).set_account_activity('alpha', 'beta', SetAccountActivityRequest(is_active=False))
@@ -310,7 +309,7 @@ class ActivityConcurrencyTests(unittest.TestCase):
             started.set()
             with factory() as db:
                 return AuthService(db).authenticate('beta@example.test', 'race-password-123')
-        with patch.object(AuditEventWriter, 'append', side_effect=pause_audit):
+        with patch.object(Session, 'commit', autospec=True, side_effect=pause_commit):
             with ThreadPoolExecutor(max_workers=2) as pool:
                 first = pool.submit(deactivate)
                 try:
@@ -328,8 +327,7 @@ class ActivityConcurrencyTests(unittest.TestCase):
     def test_concurrent_lock_then_unlock_keeps_old_token_revoked(self):
         from threading import Event
         from unittest.mock import patch
-        from ruvie.models import AuditEvent
-        from ruvie.services.audit import AuditEventWriter
+        from sqlalchemy.orm import Session
         from ruvie.services.auth import AuthService
         fixture = fixtures.F005007EndToEndTests()
         fixture.setUp()
@@ -340,19 +338,19 @@ class ActivityConcurrencyTests(unittest.TestCase):
             db.commit()
             token = AuthService(db).create_session('beta').token
         entered, release, started = Event(), Event(), Event()
-        original = AuditEventWriter.append
-        def pause_audit(*args, **kwargs):
-            if kwargs.get('action') == 'account.deactivate':
+        original = Session.commit
+        def pause_commit(db):
+            if any(isinstance(row, User) and not row.is_active for row in db.identity_map.values()):
                 entered.set()
                 if not release.wait(10):
                     raise TimeoutError('activity test release timed out')
-            return original(*args, **kwargs)
+            return original(db)
         def activity(active):
             if active:
                 started.set()
             with factory() as db:
                 return AdminAccountService(db).set_account_activity('alpha', 'beta', SetAccountActivityRequest(is_active=active))
-        with patch.object(AuditEventWriter, 'append', side_effect=pause_audit):
+        with patch.object(Session, 'commit', autospec=True, side_effect=pause_commit):
             with ThreadPoolExecutor(max_workers=2) as pool:
                 first = pool.submit(activity, False)
                 try:
@@ -366,5 +364,3 @@ class ActivityConcurrencyTests(unittest.TestCase):
                 self.assertTrue(second.result(timeout=20).is_active)
         with factory() as db:
             self.assertIsNone(AuthService(db).resolve_session(token))
-            actions = set(db.scalars(select(AuditEvent.action).where(AuditEvent.resource_id == 'beta')))
-            self.assertTrue({'account.activate', 'account.deactivate'}.issubset(actions))

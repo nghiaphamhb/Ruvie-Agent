@@ -55,7 +55,6 @@ export async function runWorkspaceAccessibilityChecks(browser, origin) {
             },
           ],
         });
-      // FE024: a project card opens the project page (overview, members, latest documents).
       if (api === '/projects/p')
         return json({
           id: 'p',

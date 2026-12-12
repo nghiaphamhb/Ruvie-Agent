@@ -49,8 +49,6 @@ class ProjectPurgeTests(unittest.TestCase):
         self.admin = self.headers("alpha@example.test")
         self.user = self.headers("beta@example.test")
 
-    # ----- helpers -----------------------------------------------------------
-
     def headers(self, email):
         csrf, token = self.fixture._login(email)
         self.client.cookies.clear()
@@ -78,8 +76,6 @@ class ProjectPurgeTests(unittest.TestCase):
 
     def assert_error(self, response, status_code, code):
         self.assertEqual((response.status_code, response.json()), (status_code, {"detail": {"code": code}}))
-
-    # ----- purge API ---------------------------------------------------------
 
     def test_purge_requires_archive_exact_code_and_admin(self):
         self.upload("project-alpha", b"ALPHA_DOC")
@@ -127,10 +123,6 @@ class ProjectPurgeTests(unittest.TestCase):
             row = db.execute(text("SELECT code, archived_at IS NOT NULL, deleted_at IS NOT NULL "
                                   "FROM projects WHERE id = 'project-alpha'")).one()
             self.assertEqual(tuple(row), ("alpha", True, True))
-            audit = db.execute(text("SELECT actor_user_id, resource_id, project_id, reason FROM audit_events "
-                                    "WHERE action = 'project.purge'")).all()
-        self.assertEqual([tuple(a) for a in audit], [("alpha", "project-alpha", "project-alpha", "purged_documents_2_conversations_0")])
-        self.assertGreater(self.count("SELECT count(*) FROM audit_events WHERE action = 'project.archive'"), 0)
 
         self.assert_error(self.purge(), 404, "project_not_found")
         self.assert_error(self.client.post("/admin/projects/project-alpha/restore", headers=self.admin),
@@ -143,10 +135,6 @@ class ProjectPurgeTests(unittest.TestCase):
         self.archive("project-beta")
         self.assertEqual(self.purge("project-beta", "beta").status_code, 202)
         self.assertEqual(self.count("SELECT count(*) FROM blob_deletions"), 0)
-        self.assertEqual(self.count("SELECT reason FROM audit_events WHERE action = 'project.purge'"),
-                         "purged_documents_0_conversations_0")
-
-    # ----- blob deletion worker ----------------------------------------------
 
     def test_worker_deletes_queued_files_and_tolerates_missing_ones(self):
         documents = [self.upload("project-alpha", b"A1"), self.upload("project-alpha", b"A2")]
@@ -187,8 +175,6 @@ class ProjectPurgeTests(unittest.TestCase):
         self.assertEqual([retry_delay(n) for n in (1, 2, 3)],
                          [timedelta(minutes=1), timedelta(minutes=2), timedelta(minutes=4)])
         self.assertEqual(retry_delay(40), timedelta(hours=24))
-
-    # ----- ingestion while a purge happens -----------------------------------
 
     def purge_in_other_session(self):
         with self.factory() as db:

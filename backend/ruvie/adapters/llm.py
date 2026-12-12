@@ -58,7 +58,6 @@ def normalize_llm_url(value: str, allowed_local_origins: tuple[str, ...] = ()) -
             or "?" in value or "#" in value or "%" in url.host
         ):
             raise ValueError
-        # Origin means scheme + host + port, without the API path.
         origin = f"{url.scheme}://{url.netloc.decode('ascii')}"
         if url.scheme == "http" and origin not in allowed_local_origins:
             raise ValueError
@@ -88,14 +87,12 @@ class PinnedLlmTransport(httpx.HTTPTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         """Resolve/check destination IPs, send to a checked IP, and return the HTTP response."""
         normalize_llm_url(str(request.url), self.allowed_local_origins)
-        # Origin means scheme + host + port, without the API path.
         origin = f"{request.url.scheme}://{request.url.netloc.decode('ascii')}"
         # Only the server allowlist can permit private/loopback destinations.
         allow_private = origin in self.allowed_local_origins
         hostname = request.url.raw_host.decode("ascii")
         port = request.url.port or (443 if request.url.scheme == "https" else 80)
         try:
-            # SOCK_STREAM requests TCP addresses; each result ends with a socket address.
             answers = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
         except OSError:
             raise httpx.ConnectError(
@@ -103,7 +100,6 @@ class PinnedLlmTransport(httpx.HTTPTransport):
             ) from None
         addresses = []
         for answer in answers:
-            # getaddrinfo result: (family, socket type, protocol, name, socket address).
             address = ipaddress.ip_address(answer[4][0])
             # Treat IPv4-mapped IPv6 as IPv4 so it cannot bypass the same address rules.
             address = getattr(address, "ipv4_mapped", None) or address
@@ -210,7 +206,6 @@ class OpenAICompatibleLlmAdapter:
             data = payload.get("data") if isinstance(payload, dict) else None
             if not isinstance(data, list):
                 raise LlmProviderError("LLM provider returned an invalid model list")
-            # seen deduplicates IDs; the public catalog contains only id/name fields.
             models, seen = [], set()
             for item in data:
                 model_id = item.get("id") if isinstance(item, dict) else None

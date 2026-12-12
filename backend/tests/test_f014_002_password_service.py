@@ -1,4 +1,4 @@
-"""Self-service password changes update password, current session and audit atomically."""
+"""Self-service password changes update password, current session atomically."""
 import hashlib
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -9,8 +9,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from ruvie.contracts.auth import ChangePasswordRequest
-from ruvie.models import AuditEvent, AuthSession, Base, User
-from ruvie.services.audit import AuditEventWriter
+from ruvie.models import AuthSession, Base, User
+from sqlalchemy.orm import Session
 from ruvie.services.auth import AuthService, PasswordChangeError, hash_password, verify_password
 
 
@@ -55,7 +55,7 @@ class SelfServicePasswordChangeTests(unittest.TestCase):
                 actor_id, token, command or self.command()
             )
 
-    def test_success_keeps_only_the_calling_session_and_audits_without_secrets(self):
+    def test_success_keeps_only_the_calling_session(self):
         result = self.change(self.actor_session.token)
         self.assertEqual(result.user_id, "actor")
         with self.factory() as db:
@@ -75,18 +75,9 @@ class SelfServicePasswordChangeTests(unittest.TestCase):
             self.assertEqual(
                 kept.expires_at.replace(tzinfo=timezone.utc), self.actor_session.expires_at
             )
-            self.assertEqual(
-                db.scalar(select(func.count()).select_from(AuditEvent)), 1
-            )
-            event = db.scalar(select(AuditEvent))
-            self.assertEqual(
-                (event.actor_user_id, event.resource_id, event.action, event.reason),
-                ("actor", "actor", "account.password_change", "self_service"),
-            )
-            self.assertNotIn(NEW_PASSWORD, event.reason)
             self.assertEqual(db.query(AuthSession).filter_by(user_id="other").count(), 1)
 
-    def test_bad_current_password_does_not_change_hash_sessions_or_audit(self):
+    def test_bad_current_password_does_not_change_hash_sessions(self):
         with self.factory() as db:
             original_hash = db.get(User, "actor").password_hash
         with self.assertRaises(PasswordChangeError) as raised:
@@ -95,7 +86,6 @@ class SelfServicePasswordChangeTests(unittest.TestCase):
         with self.factory() as db:
             self.assertEqual(db.get(User, "actor").password_hash, original_hash)
             self.assertEqual(db.query(AuthSession).filter_by(user_id="actor").count(), 2)
-            self.assertEqual(db.query(AuditEvent).count(), 0)
 
     def test_new_password_must_differ_after_current_password_is_verified(self):
         with self.assertRaises(PasswordChangeError) as raised:
@@ -128,14 +118,13 @@ class SelfServicePasswordChangeTests(unittest.TestCase):
             self.change(self.actor_session.token)
         self.assertEqual(no_hash.exception.code, "current_password_incorrect")
 
-    def test_hash_failure_rolls_back_password_session_and_audit_changes(self):
+    def test_hash_failure_rolls_back_password_session(self):
         with patch("ruvie.services.auth.hash_password", side_effect=RuntimeError("private hash detail")):
             with self.assertRaisesRegex(RuntimeError, "private hash detail"):
                 self.change(self.actor_session.token)
         with self.factory() as db:
             self.assertTrue(verify_password(OLD_PASSWORD, db.get(User, "actor").password_hash))
             self.assertEqual(db.query(AuthSession).filter_by(user_id="actor").count(), 2)
-            self.assertEqual(db.query(AuditEvent).count(), 0)
 
     def test_foreign_or_expired_session_is_rejected_without_mutation(self):
         for token, actor_id in ((self.foreign_session.token, "actor"),
@@ -156,22 +145,20 @@ class SelfServicePasswordChangeTests(unittest.TestCase):
             self.change(self.actor_session.token)
         self.assertEqual(raised.exception.code, "authentication_required")
 
-    def test_audit_failure_rolls_back_hash_and_session_deletion(self):
-        original = AuditEventWriter.append
+    def test_flushed_commit_failure_rolls_back_hash_and_session_deletion(self):
 
-        def fail_after_append(*args, **kwargs):
-            original(*args, **kwargs)
-            raise RuntimeError("audit failure")
+        def fail_after_append(db):
+            db.flush()
+            raise RuntimeError("commit failure")
 
-        with patch.object(AuditEventWriter, "append", side_effect=fail_after_append):
+        with patch.object(Session, "commit", autospec=True, side_effect=fail_after_append):
             with self.assertRaises(RuntimeError):
                 self.change(self.actor_session.token)
         with self.factory() as db:
             self.assertTrue(verify_password(OLD_PASSWORD, db.get(User, "actor").password_hash))
             self.assertEqual(db.query(AuthSession).filter_by(user_id="actor").count(), 2)
-            self.assertEqual(db.query(AuditEvent).count(), 0)
 
-    def test_commit_failure_rolls_back_hash_session_deletion_and_audit(self):
+    def test_commit_failure_rolls_back_hash_session_deletion(self):
         from sqlalchemy.orm import Session
 
         with patch.object(Session, "commit", side_effect=RuntimeError("private commit detail")):
@@ -180,7 +167,6 @@ class SelfServicePasswordChangeTests(unittest.TestCase):
         with self.factory() as db:
             self.assertTrue(verify_password(OLD_PASSWORD, db.get(User, "actor").password_hash))
             self.assertEqual(db.query(AuthSession).filter_by(user_id="actor").count(), 2)
-            self.assertEqual(db.query(AuditEvent).count(), 0)
 
 
 if __name__ == "__main__":

@@ -11,8 +11,6 @@ import {
   removeProjectMember,
 } from '../src/lib/features/projects/admin-projects-api.ts';
 
-// FE024-005b: administrators add and remove project members.
-
 const member = (overrides = {}) => ({
   id: 'u1',
   display_name: 'An',

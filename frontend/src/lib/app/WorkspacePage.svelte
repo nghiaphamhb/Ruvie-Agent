@@ -79,7 +79,6 @@
     );
     return adminAreaLoad;
   }
-  // Where the project page's back button returns: the Projects list or Admin → Projects.
   let projectReturnView = $state<'projects' | 'admin-projects'>('projects');
   let accountName = $state(untrack(() => authUser.display_name));
   let controlsOpen = $state(false);
@@ -173,7 +172,6 @@
     onexpired: clearSession,
     actions: chat,
   });
-  // Shown after the History count while a library filter is active.
   const historyFilterName = $derived.by(() => {
     const library = historyList.library;
     if (library.type === 'company') return $i18n.t('documents.libraries.company');
@@ -191,7 +189,6 @@
     onprojectsstale: () => void projects.reload(),
     ondocumentschanged: (library) => projectDocumentsChanged(library),
   });
-  /** Reload the open project's overview (counts, latest documents) when its documents change. */
   function projectDocumentsChanged(library: LibraryRef) {
     if (library.type === 'project' && library.project.id === projectPage?.projectId) {
       void projectPage.reload();
@@ -200,11 +197,8 @@
   // The open project page owns two request owners; both are replaced when the project changes.
   let projectPage = $state<ReturnType<typeof createProjectPageState> | null>(null);
   let projectDocuments = $state<ReturnType<typeof createDocumentsState> | null>(null);
-  // Admin member management for the open project; created only for an administrator.
   let projectMembersAdmin = $state<ReturnType<typeof createProjectMembersAdminState> | null>(null);
-  // The user's own conversations in the open project (tab "My conversations").
   let projectConversations = $state<ReturnType<typeof createConversationListState> | null>(null);
-  /** Create the owners of one project page, unless that project is already open. */
   function openProjectPage(projectId: string) {
     if (projectPage?.projectId === projectId) return;
     closeProjectPage();
@@ -256,7 +250,6 @@
     projectMembersAdmin = null;
     projectConversations = null;
   }
-  /** The server no longer lets this user open the project: go back to Projects. */
   async function projectUnavailable() {
     closeProjectPage();
     void projects.reload();
@@ -443,11 +436,6 @@
     await selectView('chat');
     await chat.open(id);
   }
-  /**
-   * Restore the workspace view and conversation from the current URL.
-   *
-   * @param moveFocus Whether to focus the restored view after navigation.
-   */
   async function restoreView(moveFocus = true) {
     const current = ++viewRestoreSequence;
     const { view, conversationId: id, projectId } = readWorkspaceLocation(window.location.href);

@@ -351,7 +351,6 @@ class SingleDocumentMigrationTests(unittest.TestCase):
         self.assertEqual(self.rows("SELECT document_id, chunk_id FROM chat_attempt_context_sources "
                                    "ORDER BY chunk_id"), [("r1", "c1"), ("d1", "c2")])
         self.assertNotIn("document_revisions", inspect(self.engine).get_table_names())
-        # Every chunk, job and chat source points at an existing document.
         for table in ("document_chunks", "ingestion_jobs", "chat_attempt_sources", "chat_attempt_context_sources"):
             self.assertEqual(self.rows(f"SELECT count(*) FROM {table} t "
                                        "LEFT JOIN documents d ON d.id = t.document_id WHERE d.id IS NULL"), [(0,)])

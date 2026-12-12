@@ -48,7 +48,6 @@ class EmbeddingServiceTests(unittest.TestCase):
         self.service.apply_organization('admin',self.command(expected_version=1,key_action='clear',api_key=None))
         self.assertEqual(old.provider.api_key,'private-embedding-key')
         self.assertEqual(self.service.resolve_embedder().provider.api_key,'')
-        self.assertEqual(len(list(self.db.scalars(select(models.AuditEvent)))),2)
 
     def test_unsupported_model_never_probes_or_commits(self):
         with patch('ruvie.adapters.embedding.OpenAICompatibleQueryEmbedder.embed_query') as probe:
@@ -79,13 +78,12 @@ class EmbeddingServiceTests(unittest.TestCase):
                 self.service.apply_organization('admin',self.command())
         self.assertEqual(self.db.get(models.OrganizationEmbeddingSettings,1).version,0)
 
-    def test_failed_commit_rolls_back_configuration_and_audit(self):
+    def test_failed_commit_rolls_back_configuration(self):
         from sqlalchemy.exc import SQLAlchemyError
         with patch.object(self.db,'commit',side_effect=SQLAlchemyError('private parameters')):
             with self.assertRaisesRegex(RuntimeError,'embedding_settings_unavailable'):
                 self.service.apply_organization('admin',self.command())
         self.assertEqual(self.service.get_organization('admin').version,0)
-        self.assertEqual(list(self.db.scalars(select(models.AuditEvent))),[])
 
     def test_corrupt_ciphertext_never_becomes_anonymous_request(self):
         self.service.apply_organization('admin',self.command())

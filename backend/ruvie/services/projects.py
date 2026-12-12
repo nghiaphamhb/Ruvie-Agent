@@ -23,7 +23,6 @@ from ruvie.contracts.projects import (
 )
 from ruvie.models import BlobDeletion, ChatConversation, Document, IngestionJob, Membership, Project, User
 from ruvie.services.accounts import AdminAccountService
-from ruvie.services.audit import AuditEventWriter
 from ruvie.services.documents.access import DocumentAccessService, ProjectReadAccess
 from ruvie.services.documents.library import COMPANY_DOCUMENT_STATUSES
 from ruvie.services.documents.library_view import company_document_status_sql
@@ -241,14 +240,12 @@ class AdminProjectService:
     Every method takes the trusted session identity and rechecks administrator
     rights in the database. Write methods lock the admin row and the project row
     until commit, so a role change or a concurrent archive cannot slip between the
-    check and the write. Every change writes one ``audit_events`` row.
+    check and the write.
     """
 
     def __init__(self, session: Session) -> None:
         self.session = session
         self.accounts = AdminAccountService(session)
-
-    # ----- reads -------------------------------------------------------------
 
     def list(self, actor_user_id: str, *, query: str | None = None, state: str = "all",
              cursor: str | None = None, limit: int = DEFAULT_PAGE_SIZE) -> AdminProjectsPage:
@@ -311,10 +308,8 @@ class AdminProjectService:
             for row in rows
         ])
 
-    # ----- project writes ----------------------------------------------------
-
     def create(self, actor_user_id: str, body: CreateProjectRequest) -> AdminProject:
-        """Create an active project and audit ``project.create``.
+        """Create an active project.
 
         Raises:
             ProjectError: 422 ``code_invalid``, ``name_required``, ``name_too_long``,
@@ -322,7 +317,7 @@ class AdminProjectService:
                 ignored) or ``project_name_taken``.
         """
         try:
-            actor = self.accounts.require_admin(actor_user_id, lock=True)
+            self.accounts.require_admin(actor_user_id, lock=True)
             code = body.code.strip()
             if not CODE_PATTERN.fullmatch(code):
                 raise ProjectError(422, "code_invalid")
@@ -338,7 +333,6 @@ class AdminProjectService:
             project = Project(id=str(uuid4()), code=code, name=name, description=description)
             self.session.add(project)
             self.session.flush()
-            self._audit(actor.id, "project.create", project.id, "created")
             return self._commit_view(project.id)
         except Exception as error:
             self._rollback(error)
@@ -348,7 +342,6 @@ class AdminProjectService:
         """Change the name and/or description of an active project.
 
         Only fields present in the body are applied. A ``null`` description clears it.
-        ``project.update`` is audited only when a value really changes.
 
         Raises:
             ProjectError: 422 ``code_immutable`` and the name/description codes of
@@ -356,7 +349,7 @@ class AdminProjectService:
                 ``project_name_taken``.
         """
         try:
-            actor = self.accounts.require_admin(actor_user_id, lock=True)
+            self.accounts.require_admin(actor_user_id, lock=True)
             if "code" in body.model_fields_set:
                 raise ProjectError(422, "code_immutable")
             project = self._lock(project_id)
@@ -381,7 +374,6 @@ class AdminProjectService:
                     changed.append("description")
             if changed:
                 self.session.flush()
-                self._audit(actor.id, "project.update", project.id, "changed_" + "_".join(changed))
             return self._commit_view(project.id)
         except Exception as error:
             self._rollback(error)
@@ -390,19 +382,15 @@ class AdminProjectService:
     def set_archived(self, actor_user_id: str, project_id: str, archived: bool) -> AdminProject:
         """Archive (``archived=True``) or restore a project; repeating a call changes nothing.
 
-        Audits ``project.archive`` or ``project.restore`` only when the state changes.
-
         Raises:
             ProjectError: 404 ``project_not_found``, also for a purged project.
         """
         try:
-            actor = self.accounts.require_admin(actor_user_id, lock=True)
+            self.accounts.require_admin(actor_user_id, lock=True)
             project = self._lock(project_id)
             if (project.archived_at is not None) != archived:
                 project.archived_at = func.now() if archived else None
                 self.session.flush()
-                action = "project.archive" if archived else "project.restore"
-                self._audit(actor.id, action, project.id, "archived" if archived else "restored")
             return self._commit_view(project.id)
         except Exception as error:
             self._rollback(error)
@@ -414,16 +402,16 @@ class AdminProjectService:
         In one transaction: queue every document blob in ``blob_deletions``, delete
         the documents (their jobs and chunks go with them), delete the project's
         conversations (turns, attempts, sources and checkpoints cascade), delete the
-        memberships, set ``deleted_at`` and audit ``project.purge``. Storage is not touched here;
-        the blob deletion worker removes the files later, so a storage failure never
-        blocks the purge. The project row stays because audit events reference it.
+        memberships and set ``deleted_at``. Storage is not touched here; the blob
+        deletion worker removes the files later, so a storage failure never blocks the
+        purge. The project row stays so its code remains reserved and is never reused.
 
         Raises:
             ProjectError: 404 ``project_not_found`` (also when already purged);
                 409 ``project_not_archived``; 422 ``confirm_code_mismatch``.
         """
         try:
-            actor = self.accounts.require_admin(actor_user_id, lock=True)
+            self.accounts.require_admin(actor_user_id, lock=True)
             # The lock makes a second, concurrent purge wait and then see deleted_at.
             project = self._lock(project_id)
             if project.archived_at is None:
@@ -443,33 +431,27 @@ class AdminProjectService:
             self.session.execute(delete(Document).where(Document.project_id == project.id))
             # Every member's conversations in this project go, live generations included:
             # a running turn then finds its attempt gone and stops writing (persist -> False).
-            conversations = self.session.execute(
-                delete(ChatConversation).where(ChatConversation.project_id == project.id)).rowcount
+            self.session.execute(delete(ChatConversation).where(ChatConversation.project_id == project.id))
             self.session.execute(delete(Membership).where(Membership.project_id == project.id))
             project.deleted_at = func.now()
-            self.session.flush()
-            self._audit(actor.id, "project.purge", project.id,
-                        f"purged_documents_{len(blob_uris)}_conversations_{conversations}")
             self.session.commit()
         except Exception as error:
             self._rollback(error)
             raise
-
-    # ----- membership writes -------------------------------------------------
 
     def add_member(self, actor_user_id: str, project_id: str, user_id: str) -> tuple[AdminProjectMember, bool]:
         """Add an account to a project; a disabled account may be added.
 
         Returns:
             The member and ``True`` when a membership was created, or ``False`` when
-            the account was already a member (nothing changes, nothing is audited).
+            the account was already a member (nothing changes).
 
         Raises:
             ProjectError: 404 ``project_not_found`` or ``account_not_found``;
                 409 ``project_archived``.
         """
         try:
-            actor = self.accounts.require_admin(actor_user_id, lock=True)
+            self.accounts.require_admin(actor_user_id, lock=True)
             # The project lock also serializes concurrent adds of the same account.
             project = self._lock(project_id)
             if project.archived_at is not None:
@@ -485,10 +467,6 @@ class AdminProjectService:
                 self.session.add(membership)
                 self.session.flush()
                 self.session.refresh(membership)
-                AuditEventWriter.append(
-                    self.session, actor.id, action="project.member.add", resource_type="user",
-                    resource_id=user.id, outcome="allow", reason="member_added", project_id=project.id,
-                )
             member = AdminProjectMember(id=user.id, display_name=user.display_name, email=user.email,
                                         is_active=user.is_active, added_at=membership.created_at)
             self.session.commit()
@@ -500,31 +478,22 @@ class AdminProjectService:
     def remove_member(self, actor_user_id: str, project_id: str, user_id: str) -> None:
         """Remove an account from a project; removing a non-member changes nothing.
 
-        Audits ``project.member.remove`` only when a membership was deleted.
-
         Raises:
             ProjectError: 404 ``project_not_found``; 409 ``project_archived``.
         """
         try:
-            actor = self.accounts.require_admin(actor_user_id, lock=True)
+            self.accounts.require_admin(actor_user_id, lock=True)
             project = self._lock(project_id)
             if project.archived_at is not None:
                 raise ProjectError(409, "project_archived")
-            removed = self.session.execute(
+            self.session.execute(
                 Membership.__table__.delete().where(
                     Membership.project_id == project.id, Membership.user_id == user_id)
-            ).rowcount
-            if removed:
-                AuditEventWriter.append(
-                    self.session, actor.id, action="project.member.remove", resource_type="user",
-                    resource_id=user_id, outcome="allow", reason="member_removed", project_id=project.id,
-                )
+            )
             self.session.commit()
         except Exception as error:
             self._rollback(error)
             raise
-
-    # ----- helpers -----------------------------------------------------------
 
     def _find(self, project_id: str) -> Project | None:
         """Return the project unless it is missing or purged."""
@@ -543,12 +512,6 @@ class AdminProjectService:
         if project is None:
             raise _project_not_found()
         return project
-
-    def _audit(self, actor_id: str, action: str, project_id: str, reason: str) -> None:
-        AuditEventWriter.append(
-            self.session, actor_id, action=action, resource_type="project",
-            resource_id=project_id, outcome="allow", reason=reason, project_id=project_id,
-        )
 
     def _commit_view(self, project_id: str) -> AdminProject:
         """Read the project with its counts, then commit; the view is built before commit."""

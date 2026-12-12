@@ -10,7 +10,7 @@ import unittest
 from dataclasses import replace
 import uvicorn
 from sqlalchemy import select
-from ruvie.models import AuditEvent, Document, Membership, User, UserLlmSettings
+from ruvie.models import Document, Membership, User, UserLlmSettings
 from ruvie.services.auth import hash_password
 import test_f005_007_e2e as fixtures
 from document_fixtures import make_document
@@ -80,9 +80,6 @@ class ActivityEndToEndTests(unittest.TestCase):
                 self.assertEqual(list(db.execute(select(Membership.__table__))), memberships)
                 self.assertEqual(list(db.execute(select(Document.__table__))), documents)
                 self.assertEqual(list(db.execute(select(UserLlmSettings.__table__))), settings)
-                events = list(db.scalars(select(AuditEvent).where(AuditEvent.resource_id == 'beta', AuditEvent.action.in_(['account.activate', 'account.deactivate']))))
-                self.assertEqual({event.action for event in events}, {'account.activate', 'account.deactivate'})
-                self.assertTrue(all(event.actor_user_id == 'alpha' for event in events))
         finally:
             server.should_exit = True
             thread.join(timeout=10)

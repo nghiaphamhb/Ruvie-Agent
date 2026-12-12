@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -7,7 +6,6 @@ from sqlalchemy.orm import Session
 from ruvie.models import Document, DocumentChunk, IngestionJob, IngestionJobState
 from ruvie.services.documents.citation import Citation, CitationBuilder
 from ruvie.services.documents.access import DocumentAccessService
-from ruvie.services.audit import DocumentRetrievalAuditWriter
 
 
 @dataclass(frozen=True)
@@ -92,7 +90,7 @@ class AuthorizedRetrievalService:
         limit: int = 10,
         scope: AuthorizedScope | None = None,
     ) -> list[RetrievalHit]:
-        """Retrieve allowed chunks, attach citations, commit the audit, and return hits.
+        """Retrieve allowed chunks, attach citations, end the read transaction, and return hits.
 
         Args:
             user_id: Trusted identity from the authenticated session.
@@ -107,8 +105,8 @@ class AuthorizedRetrievalService:
             raise ValueError("scope belongs to another user")
         chunks = PgvectorChunkRepository(self.session).search(scope, query_embedding, limit=limit)
         hits = [self._build_hit(chunk) for chunk in chunks]
-        self._append_audit(user_id, hits)
-        self.session.commit()
+        # Callers then wait on a provider; no read transaction may stay open over that I/O.
+        self.session.rollback()
         return hits
 
     def _build_hit(self, chunk: DocumentChunk) -> RetrievalHit:
@@ -121,17 +119,3 @@ class AuthorizedRetrievalService:
             chunk.page_start, chunk.page_end, document.title, document.content_hash,
         )
         return RetrievalHit(chunk.id, chunk.document_id, chunk.text, citation)
-
-    def _append_audit(self, user_id: str, hits: list[RetrievalHit]) -> None:
-        """Record an allowed result or a denial for no readable matches."""
-        if hits:
-            document = self.session.get(Document, hits[0].document_id)
-            if document is None:
-                raise RuntimeError("retrieved chunk is missing its document")
-            DocumentRetrievalAuditWriter.append(
-                self.session, user_id, document.id, "allow", "authorized results", document.project_id
-            )
-            return
-        DocumentRetrievalAuditWriter.append(
-            self.session, user_id, str(uuid4()), "deny", "no authorized results"
-        )

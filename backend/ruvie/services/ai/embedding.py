@@ -1,4 +1,4 @@
-"""Embedding configuration uses fresh immutable snapshots and atomic audited writes."""
+"""Embedding configuration uses fresh immutable snapshots and atomic compare-and-swap writes."""
 from dataclasses import dataclass, field
 import math
 from sqlalchemy import select, update
@@ -14,7 +14,6 @@ from ruvie.contracts.embedding import (
 )
 from ruvie.models import OrganizationEmbeddingSettings
 from ruvie.services.accounts import AdminAccountService
-from ruvie.services.audit import AuditEventWriter
 from ruvie.services.ai.llm import LlmConfigurationConflict
 from ruvie.services.ai.secrets import LlmSecretStore
 
@@ -130,7 +129,7 @@ class EmbeddingConnectionService:
             distance_metric='cosine', compatible=True, version=snapshot.version)
 
     def apply_organization(self, actor_id, command):
-        """Probe again, then CAS configuration and audit under one transaction."""
+        """Probe again, then compare-and-swap the configuration in one transaction."""
         body = EmbeddingConnectionRequest.model_validate(command.model_dump(exclude_unset=True))
         snapshot, provider, network = self._draft_provider(actor_id, body)
         self._probe(provider, body.model_id, network)
@@ -146,9 +145,6 @@ class EmbeddingConnectionService:
                 updated_by=actor_id))
             if changed.rowcount != 1:
                 raise LlmConfigurationConflict()
-            AuditEventWriter.append(self.session, actor_id, action='embedding.organization_settings.update',
-                resource_type='organization_embedding',resource_id='1',outcome='allow',
-                reason=f'version:{snapshot.version}->{snapshot.version+1};profile:baai/bge-m3/1024/cosine;key:{body.key_action};network:{network.mode}')
             result = self._metadata(self._snapshot())
             self.session.commit()
             return result

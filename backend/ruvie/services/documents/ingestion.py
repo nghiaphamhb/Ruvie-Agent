@@ -32,7 +32,6 @@ MAX_ATTEMPTS = 3
 EMBED_BATCH_SIZE = 64  # Text chunks per embedding request, not ingestion jobs.
 # Wait times after failed attempts; running jobs refresh updated_at as a heartbeat.
 RETRY_DELAYS = {1: timedelta(seconds=5), 2: timedelta(seconds=30)}
-# A running job without a heartbeat for this long is considered interrupted.
 STALE_AFTER = timedelta(minutes=5)
 HEARTBEAT_INTERVAL = 60.0
 
@@ -118,7 +117,6 @@ class DocumentIngestionWorker:
         """Claim one eligible job, run it, handle failure, and return its ID or None."""
         self._recover_stale_jobs()
         now = datetime.now(timezone.utc)
-        # Pending retries become claimable only after their delay has elapsed.
         eligible = or_(
             IngestionJob.attempt_count == 0,
             (IngestionJob.attempt_count == 1) & (IngestionJob.updated_at <= now - RETRY_DELAYS[1]),
@@ -128,7 +126,6 @@ class DocumentIngestionWorker:
             select(IngestionJob)
             .where(IngestionJob.state == IngestionJobState.PENDING, eligible)
             .order_by(IngestionJob.created_at)
-            # PostgreSQL skips jobs another worker has already locked.
             .with_for_update(skip_locked=True)
             .limit(1)
         )
@@ -185,7 +182,6 @@ class DocumentIngestionWorker:
                 IngestionJob.state == IngestionJobState.RUNNING,
                 IngestionJob.updated_at <= datetime.now(timezone.utc) - STALE_AFTER,
             )
-            # PostgreSQL skips jobs another worker has already locked.
             .with_for_update(skip_locked=True)
         ).all()
         for job in stale:
@@ -291,7 +287,6 @@ class DocumentIngestionWorker:
             else "worker_error",
             retryable=isinstance(error, (OperationalError, ProxyUnavailableError)),
         )
-        # Retry transient failures only while the total attempt budget remains.
         retry = failure.retryable and job.attempt_count < MAX_ATTEMPTS
         job.state = IngestionJobState.PENDING if retry else IngestionJobState.FAILED
         job.error_code = failure.code

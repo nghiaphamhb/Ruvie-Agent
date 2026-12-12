@@ -13,7 +13,6 @@ export type ConversationListOwner = {
   readonly listLoading: boolean;
   readonly listError: boolean;
   readonly listCursor: string | null;
-  /** The conversation open in Chat; marks the current row. */
   readonly conversationId: string | null;
   loadList(more?: boolean): Promise<void>;
   rename(id: string, title: string, version: number): Promise<boolean>;
@@ -64,7 +63,6 @@ export function createConversationListState(options: {
     return `/conversations${query.length ? '?' + query.join('&') : ''}`;
   }
 
-  /** Load the first page, or the next page when `more` is true. */
   async function loadList(more = false) {
     if (disposed) return;
     const current = ++sequence;
@@ -95,12 +93,10 @@ export function createConversationListState(options: {
     }
   }
 
-  /** Change the project filter (`null` = all) and load its first page. */
   function setProject(id: string | null) {
     return setLibrary(id === null ? { type: 'all' } : { type: 'project', projectId: id });
   }
 
-  /** Change the library filter and load its first page. */
   function setLibrary(filter: ConversationLibraryFilter) {
     if (disposed) return Promise.resolve();
     projectId = filter.type === 'project' ? filter.projectId : null;
@@ -123,7 +119,6 @@ export function createConversationListState(options: {
     return ok;
   }
 
-  /** Stop requests and clear the list when the owning view closes. */
   function dispose() {
     disposed = true;
     ++sequence;

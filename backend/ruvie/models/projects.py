@@ -22,7 +22,7 @@ class Project(Base):
     """Store one project; membership controls project listing and document reads.
 
     Lifecycle: active (``archived_at`` empty) → archived (can be restored) → purged
-    (``deleted_at`` set, final). A purged row stays because audit events reference it.
+    (``deleted_at`` set, final). A purged row stays so its code is never reused.
     """
     __tablename__ = "projects"
     __table_args__ = (
@@ -34,7 +34,7 @@ class Project(Base):
         # Codes are unique without regard to letter case ("ABC" and "abc" collide).
         Index("uq_projects_code_lower", func.lower(column("code")), unique=True),
         # Names are unique among projects that are not purged; a purged project
-        # frees its name. Its code stays reserved (audit history refers to it).
+        # frees its name. Its code stays reserved, so it is never reused.
         Index(
             "uq_projects_name_active",
             "name",

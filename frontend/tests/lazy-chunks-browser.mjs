@@ -86,7 +86,6 @@ try {
     return json({ items: [], next_cursor: null });
   });
 
-  // 1. A Vietnamese browser fetches only the Vietnamese catalog; English needs no fetch.
   await page.goto(origin);
   const select = page.locator('#login-language');
   await select.waitFor();
@@ -100,7 +99,6 @@ try {
   assert.equal(catalogs.length, 1, 'English is bundled and Vietnamese stays loaded');
   checks++;
 
-  // 2. A failed catalog keeps the language, shows an alert, and the next choice retries.
   blockCatalogs = true;
   await select.selectOption('ru-RU');
   const alert = page.locator('#login-language-error');
@@ -120,7 +118,6 @@ try {
   assert.equal(await alert.count(), 0);
   checks++;
 
-  // 3. A saved choice whose catalog fails at startup opens in English and keeps the choice.
   blockCatalogs = true;
   await page.reload();
   await select.waitFor();
@@ -131,7 +128,6 @@ try {
   await page.evaluate(() => localStorage.setItem('ruvie.ui.locale', 'en-US'));
   checks++;
 
-  // 4. An employee never downloads the admin chunk.
   role = 'user';
   await page.goto(origin);
   await page.locator('#question').waitFor();
@@ -140,7 +136,6 @@ try {
   assert.deepEqual(adminChunks, []);
   checks++;
 
-  // 5. An administrator whose admin chunk fails is told to reload; reloading loads it.
   role = 'admin';
   blockAdmin = true;
   await page.goto(`${origin}/?view=admin-users`);

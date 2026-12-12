@@ -87,7 +87,7 @@ class OrganizationPostgresTests(unittest.TestCase):
                 self.assertEqual(tuple(db.execute(text("SELECT base_url,api_key,models,selected_model_id FROM user_llm_settings WHERE user_id='alpha'")).one()),(None,None,[],'old-id'))
             command.upgrade(config,'head')
 
-    def test_parallel_admin_apply_has_one_winner_and_one_audit(self):
+    def test_parallel_admin_apply_has_one_winner(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
         from unittest.mock import patch
@@ -118,8 +118,6 @@ class OrganizationPostgresTests(unittest.TestCase):
         self.assertCountEqual(results,[version+1,'conflict'])
         with self.factory() as db:
             self.assertEqual(db.get(models.OrganizationLlmSettings,1).version,version+1)
-            self.assertEqual(len(list(db.scalars(select(models.AuditEvent).where(
-                models.AuditEvent.action=='llm.organization_settings.update')))),1)
 
     def test_admin_revoked_during_probe_cannot_commit(self):
         from unittest.mock import patch
@@ -152,4 +150,4 @@ class OrganizationPostgresTests(unittest.TestCase):
             row.allowed_model_ids=[]
             row.default_model_id=None
             db.commit()
-        self.test_parallel_admin_apply_has_one_winner_and_one_audit()
+        self.test_parallel_admin_apply_has_one_winner()

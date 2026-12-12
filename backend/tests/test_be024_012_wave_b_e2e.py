@@ -15,7 +15,7 @@ from sqlalchemy import select, text
 import uvicorn
 
 import test_f005_007_e2e as fixtures
-from ruvie.models import AuditEvent, ChatConversation, Document, IngestionJob, Project, User
+from ruvie.models import ChatConversation, Document, IngestionJob, Project, User
 
 # Each library holds one marker; the provider prompt shows which libraries a chat used.
 ALPHA_TEXT = "ALPHA_WAVE_B_TEXT"
@@ -110,7 +110,6 @@ class ProjectWorkspaceWaveBEndToEndTests(unittest.TestCase):
             project = db.get(Project, "project-beta")
             self.assertIsNotNone(project.archived_at)
             self.assertIsNotNone(project.deleted_at)
-            # The two project conversations are gone; beta's general conversation stays.
             remaining = list(db.scalars(select(ChatConversation.project_id).where(ChatConversation.owner_user_id == "beta")))
             self.assertEqual(remaining, [None])
             self.assertEqual(db.scalar(select(ChatConversation.id).where(
@@ -119,10 +118,6 @@ class ProjectWorkspaceWaveBEndToEndTests(unittest.TestCase):
             self.assertEqual(db.scalar(text(
                 "SELECT count(*) FROM ingestion_jobs j LEFT JOIN documents d ON d.id = j.document_id "
                 "WHERE d.id IS NULL")), 0)
-            reasons = list(db.scalars(select(AuditEvent.reason).where(
-                AuditEvent.project_id == "project-beta", AuditEvent.action == "project.purge")))
-            self.assertEqual(reasons, ["purged_documents_1_conversations_2"])
-            # Project alpha and the company library are untouched.
             titles = set(db.scalars(select(Document.title).where(Document.project_id.is_(None))))
             self.assertEqual(titles, {"Company handbook"})
             self.assertEqual(db.scalar(select(IngestionJob.id).join(Document).where(

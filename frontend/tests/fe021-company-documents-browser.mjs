@@ -157,7 +157,6 @@ try {
     assert.equal(await clearFilters.count(), 1);
     assert.equal(await clearFilters.isEnabled(), true);
     await section.locator('tbody tr').waitFor();
-    // Filters live in the column headers like the Users table, never in a select.
     assert.equal(await section.locator('select').count(), 0);
     await section
       .getByRole('button', { name: readerCatalog['documents.columns.status'], exact: true })
@@ -165,7 +164,6 @@ try {
     await page
       .getByRole('menuitemradio', { name: readerCatalog['upload.status.ready'], exact: true })
       .click();
-    // The header now names the chosen status.
     await section
       .getByRole('button', { name: readerCatalog['upload.status.ready'], exact: true })
       .waitFor();
@@ -220,7 +218,6 @@ try {
 
     await search.fill('nothing');
     await section.locator('.empty').waitFor();
-    // An active header filter keeps the header, so it can still be changed.
     assert.equal(
       await section
         .getByRole('button', { name: readerCatalog['upload.status.ready'], exact: true })
@@ -725,7 +722,6 @@ try {
               (await section.locator('.empty-hint').textContent()).trim(),
               catalog['documents.emptyAdminHint'],
             );
-            // The empty library adds no second button; the header button opens the dialog.
             assert.equal(await add.count(), 1);
             await add.first().click();
             await dialog.waitFor({ state: 'visible' });
