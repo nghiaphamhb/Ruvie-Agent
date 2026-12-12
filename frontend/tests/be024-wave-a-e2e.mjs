@@ -149,7 +149,8 @@ try {
   await addDialog
     .getByRole('button', { name: t['adminProjects.members.done'], exact: true })
     .click();
-  await admin.getByRole('cell', { name: 'beta@example.test', exact: true }).waitFor();
+  // The email sits under the name in the same cell (F026), so match its own span.
+  await admin.locator('.members .user-email', { hasText: 'beta@example.test' }).waitFor();
   checks++;
 
   // 3. Beta sees the new project and the seeded project document in the library tree.
@@ -177,7 +178,8 @@ try {
   await member.getByText(project.description, { exact: true }).waitFor();
   assert.equal(await member.getByRole('tab').count(), 4);
   await member.getByRole('tab', { name: t['projectPage.tabs.members'], exact: true }).click();
-  await member.getByRole('cell', { name: 'Beta', exact: true }).waitFor();
+  // Beta views their own row, which also shows "(you)", so match the name span (F026).
+  await member.locator('.members .user-name', { hasText: 'Beta' }).waitFor();
   assert.equal(
     await member
       .getByRole('columnheader', { name: t['projectPage.members.email'], exact: true })
