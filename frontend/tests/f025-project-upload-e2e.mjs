@@ -317,7 +317,11 @@ try {
   ]);
   assert.equal(lateResponse.status(), 409);
   assert.deepEqual(await lateResponse.json(), { detail: { code: 'project_archived' } });
-  await admin.locator('.badge', { hasText: t['documents.libraries.archived'] }).first().waitFor();
+  // The hidden Projects list has its own archived badges (F026): wait for the page header's.
+  await admin
+    .locator('.project-page .badge', { hasText: t['documents.libraries.archived'] })
+    .first()
+    .waitFor();
   await addButton(admin).first().waitFor({ state: 'detached' });
   step();
 

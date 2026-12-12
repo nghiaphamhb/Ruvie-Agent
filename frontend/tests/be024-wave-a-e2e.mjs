@@ -175,7 +175,8 @@ try {
   // 4. Beta's project page has four tabs (My conversations since FE024-008) and shows display names, never emails.
   await member.goto(`${origin}/?view=project&project=${projectId}`);
   await member.locator('#project-heading', { hasText: project.name }).waitFor();
-  await member.getByText(project.description, { exact: true }).waitFor();
+  // The hidden Projects list also renders the description on its card (F026): scope to the page.
+  await member.locator('.project-page').getByText(project.description, { exact: true }).waitFor();
   assert.equal(await member.getByRole('tab').count(), 4);
   await member.getByRole('tab', { name: t['projectPage.tabs.members'], exact: true }).click();
   // Beta views their own row, which also shows "(you)", so match the name span (F026).
