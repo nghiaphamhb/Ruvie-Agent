@@ -265,9 +265,10 @@ try {
 
   // 5b. Overview caught up without a page reload: three ready documents, all listed as latest.
   await admin.getByRole('tab', { name: t['projectPage.tabs.overview'], exact: true }).click();
-  const latest = admin.locator('table.latest tbody .title');
+  // The overview reuses DocumentsTable (F026); `.title` also holds the format badge.
+  const latest = admin.locator('.latest tbody .title-text');
   await admin.waitForFunction(
-    () => document.querySelectorAll('table.latest tbody .title').length === 3,
+    () => document.querySelectorAll('.latest tbody .title-text').length === 3,
     null,
     { timeout: 15000 },
   );
