@@ -59,7 +59,7 @@ test('admin form renders identity, one new password, default user and inline adm
     assert.equal((html.match(/autocomplete="new-password"/g) ?? []).length, 1);
     assert.doesNotMatch(html, /password_confirmation/);
     assert.match(html, /<option[^>]*value="user"[^>]*selected/);
-    assert.match(html, /aria-describedby="admin-role-help"/);
+    assert.doesNotMatch(html, /admin-role-help/);
     const locked = render(Form, {
       props: {
         busy: true,
@@ -237,8 +237,8 @@ test(
       assert.equal(await form.getByRole('button', { name: 'Hủy', exact: true }).isDisabled(), true);
       while (!release) await new Promise((resolve) => setTimeout(resolve, 10));
       release();
-      await page.getByRole('heading', { name: 'Đã tạo tài khoản', exact: true }).waitFor();
-      assert.equal(await form.count(), 0);
+      await form.waitFor({ state: 'detached' });
+      assert.equal(await page.locator('.result').count(), 0);
       assert.equal(await open.evaluate((el) => el === document.activeElement), true);
       await open.click();
       assert.equal(await page.locator('#admin-name').inputValue(), '');

@@ -130,15 +130,20 @@
       name="system_role"
       bind:value={role}
       aria-invalid={Boolean(fields.system_role)}
-      aria-describedby={fields.system_role ? 'admin-role-help admin-role-error' : 'admin-role-help'}
+      aria-describedby={[
+        role === 'admin' && 'admin-role-help',
+        fields.system_role && 'admin-role-error',
+      ]
+        .filter(Boolean)
+        .join(' ') || undefined}
     >
       <option value="user">{$i18n.t('admin.roleUser')}</option><option value="admin"
         >{$i18n.t('admin.roleAdmin')}</option
       >
     </select>
-    <p id="admin-role-help">
-      {$i18n.t('admin.roleHelp')}
-    </p>
+    {#if role === 'admin'}<p id="admin-role-help">
+        {$i18n.t('admin.roleHelp')}
+      </p>{/if}
     {#if fields.system_role}<p id="admin-role-error" class="field-error" role="alert">
         {$i18n.message(fields.system_role)}
       </p>{/if}
@@ -149,8 +154,11 @@
       disabled={busy}
       autocomplete="new-password"
       invalid={Boolean(fields.password)}
-      describedby={fields.password ? 'admin-password-error' : undefined}
+      describedby={fields.password
+        ? 'admin-password-help admin-password-error'
+        : 'admin-password-help'}
     />
+    <p id="admin-password-help">{$i18n.t('admin.handover')}</p>
     {#if fields.password}<p id="admin-password-error" class="field-error" role="alert">
         {$i18n.message(fields.password)}
       </p>{/if}

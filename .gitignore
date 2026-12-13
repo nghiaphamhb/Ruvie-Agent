@@ -31,6 +31,8 @@ tmp/
 *.log
 *.pid
 /data/
+/evals/rag-multi-corpus/eval.config.json
+/evals/rag-multi-corpus/runs/
 
 # Editor and operating-system files
 .DS_Store

@@ -95,7 +95,8 @@ try {
     const reply = await response;
     assert.equal(reply.status(), 201);
     assert.equal((await reply.allHeaders())['set-cookie'], undefined);
-    await page.getByRole('heading', { name: 'Đã tạo tài khoản', exact: true }).waitFor();
+    await page.getByText(`Đã tạo tài khoản ${email.split('@')[0]}`, { exact: true }).waitFor();
+    assert.equal(await page.locator('.result').count(), 0);
     assert.deepEqual(await session(page), before);
     assert.deepEqual(await page.context().cookies(), cookies);
     assert.equal(await page.locator('#admin-password').count(), 0);
@@ -166,10 +167,7 @@ try {
   await actor
     .getByRole('heading', { name: 'Tài khoản hiện có để đối chiếu', exact: true })
     .waitFor();
-  assert.equal(
-    await actor.getByRole('heading', { name: 'Đã tạo tài khoản', exact: true }).count(),
-    0,
-  );
+  assert.equal(await actor.getByText('Đã tạo tài khoản lost', { exact: true }).count(), 0);
   assert.equal(posts, 1);
   assert.deepEqual(await session(actor), original);
   checks++;

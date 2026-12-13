@@ -112,6 +112,8 @@
     max-height: calc(100dvh - 32px);
     padding: 24px;
     overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
     border: 1px solid var(--border);
     border-radius: 4px;
     background: var(--surface);

@@ -1,0 +1,15 @@
+{
+  "base_url": "http://127.0.0.1:8000",
+  "origin": "http://localhost:5173",
+  "timeout_seconds": 180,
+  "notes": "LLM model, embedding profile and uploaded formats of this run",
+  "enterprises": {
+    "Cendara University": { "project": "Cendara University", "account": "cendara" },
+    "Cloudway 24": { "project": "CloudWay 24", "account": "cloudway" }
+  },
+  "accounts": {
+    "cendara": { "email": "user01@example.test", "password": "" },
+    "cloudway": { "email": "user02@example.test", "password": "" },
+    "outsider": { "email": "user03@example.test", "password": "" }
+  }
+}

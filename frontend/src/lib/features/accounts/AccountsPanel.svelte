@@ -115,7 +115,7 @@
     };
   }
   let editOpener: HTMLButtonElement | null = null;
-  const displayed = $derived(adminState.created ?? adminState.found);
+  const displayed = $derived(adminState.found);
   const notices = {
     authentication_required: 'admin.errors.authentication_required',
     admin_required: 'admin.errors.admin_required',
@@ -140,11 +140,13 @@
       activityTarget = null;
       adminState.invalidateActivity();
       toast.dismiss('admin-activity');
+      toast.dismiss('admin-create');
     }
   });
   onDestroy(() => {
     adminState.invalidateActivity();
     toast.dismiss('admin-activity');
+    toast.dismiss('admin-create');
   });
   async function confirmActivity() {
     const target = activityTarget;
@@ -254,7 +256,12 @@
   }
   async function create(input: AccountInput) {
     const result = await adminState.create(input);
-    if (result) await restoreFocus();
+    if (result) {
+      toast.success($i18n.t('admin.created', { name: adminState.created?.display_name ?? '' }), {
+        id: 'admin-create',
+      });
+      await restoreFocus();
+    }
     return result;
   }
   function close() {
@@ -325,10 +332,8 @@
       </p>{/if}
     {#if displayed}
       <div role="status" class="result">
-        <h2>{$i18n.t(adminState.created ? 'admin.created' : 'admin.found')}</h2>
-        {#if !adminState.created}<p>
-            {$i18n.t('admin.foundHelp')}
-          </p>{/if}
+        <h2>{$i18n.t('admin.found')}</h2>
+        <p>{$i18n.t('admin.foundHelp')}</p>
         <dl>
           <dt>{$i18n.t('auth.name')}</dt>
           <dd>{displayed.display_name}</dd>
@@ -341,9 +346,6 @@
           <dt>{$i18n.t('admin.status')}</dt>
           <dd>{$i18n.t(displayed.is_active ? 'admin.active' : 'admin.inactive')}</dd>
         </dl>
-        {#if adminState.created}<p>
-            {$i18n.t('admin.handover')}
-          </p>{/if}
       </div>
     {/if}
   {/snippet}
