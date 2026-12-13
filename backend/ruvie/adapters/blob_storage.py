@@ -37,17 +37,36 @@ class LocalBlobStore:
     def put(self, *, key: str, content: bytes, mime_type: str) -> str:
         """Store bytes under a checked key and return an internal file URI."""
         path = self._path_for(key)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+        for attempt in range(3):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                path.write_bytes(content)
+                break
+            except FileNotFoundError:
+                # The worker's delete may prune this folder between mkdir and write.
+                if attempt == 2:
+                    raise
         return path.as_uri()
 
     def delete(self, uri: str) -> None:
-        """Remove a blob inside root; ignore missing files and paths outside root."""
+        """Remove a blob inside root, then remove the folders it leaves empty.
+
+        Missing files and paths outside root are ignored. Pruning stops at the
+        first non-empty folder and never removes root itself.
+        """
         path = unquote(urlparse(uri).path)
         # file:///C:/... has a leading slash that Windows filesystem paths do not use.
         resolved = Path(path[1:] if os_name == "nt" and path.startswith("/") else path).resolve()
-        if resolved.is_relative_to(self.root):
-            resolved.unlink(missing_ok=True)
+        if not resolved.is_relative_to(self.root) or resolved == self.root:
+            return
+        resolved.unlink(missing_ok=True)
+        parent = resolved.parent
+        while parent != self.root and parent.is_relative_to(self.root):
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+            parent = parent.parent
 
     def get(self, uri: str) -> bytes:
         """Read an internal URI inside root; caller authorizes document access first."""

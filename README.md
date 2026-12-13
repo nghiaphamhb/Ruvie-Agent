@@ -108,3 +108,5 @@ npm run dev
 ~~~
 
 Open the frontend URL printed by Vite. Check API availability at http://127.0.0.1:8000/health, then sign in or create the first administrator. See [database setup](docs/database-setup.md) before upgrading an existing deployment.
+
+To measure retrieval quality on a public test dataset, see the [RAG-Multi-Corpus evaluation](evals/rag-multi-corpus/README.md).

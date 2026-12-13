@@ -289,7 +289,7 @@ try {
   const [searchBox, createBox, tableBox, footerBox] = await Promise.all([
     page.locator('.accounts-panel > header input').boundingBox(),
     page.locator('.accounts-panel > header button').boundingBox(),
-    page.locator('.directory table').boundingBox(),
+    page.locator('.directory .table-scroll').boundingBox(),
     page.locator('.directory .pagination').boundingBox(),
   ]);
   assert.ok(Math.abs(searchBox.y - createBox.y) < 1, 'search and create share one toolbar row');
@@ -508,21 +508,11 @@ try {
   resultCode = 'success';
   await openForm();
   await submit();
-  await page.getByRole('heading', { name: 'Đã tạo tài khoản', exact: true }).waitFor();
+  await page.getByText('Đã tạo tài khoản Recipient', { exact: true }).waitFor();
+  assert.equal(await page.locator('#admin-password').count(), 0);
+  assert.equal(await page.locator('.result').count(), 0);
   assert.equal(await page.locator('.account-name').textContent(), 'Admin');
-  await menu();
-  await page.locator('.account-settings').click();
-  await page.locator('#account-language').selectOption('en-US');
-  await page.goBack();
-  await heading.waitFor();
-  await page.getByRole('heading', { name: 'Account created', exact: true }).waitFor();
-  assert.equal(await page.locator('.result').getByText('User', { exact: true }).count(), 1);
   checks++;
-  await menu();
-  await page.locator('.account-settings').click();
-  await page.locator('#account-language').selectOption('vi-VN');
-  await page.goBack();
-  await heading.waitFor();
   await openForm();
 
   resultCode = 'csrf_invalid';
